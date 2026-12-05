@@ -151,6 +151,12 @@ test('visual: an unsure answer says what to look for; a cut boxed at the edge of
     assert.match(sayNoul(VISUAL.misaligned, 0.45, true, true), /^"In the screenshots, are items that belong in one row or column visibly out of line\?" Jev is unsure \(yes 45%\)\. Look for: An edge or baseline/);
     assert.match(sayNoul(VISUAL.loaded, 0.45, true, false), /Jev is unsure \(yes 45%\)\. Look for: The screen is blank/);
     assert.match(sayNoul(VISUAL.clipped, 0.9, true, true), /Jev: yes \(90% sure\)\. Yes means:/);
+    // An answer on the edge of the band is unsure, as its verdict is: a warning never reads as a clear no or yes.
+    const { bad, good } = await import('../src/jev.ts');
+    assert.equal(bad(0.3), 'unsure');
+    assert.match(sayNoul(VISUAL.misaligned, 0.3, true, true), /Jev is unsure \(yes 30%\)/);
+    assert.equal(good(0.7), 'unsure');
+    assert.match(sayNoul(VISUAL.loaded, 0.7, true, false), /Jev is unsure \(yes 70%\)/);
 
     const tmp = mkdtempSync(`${tmpdir()}/tapcheck-crop-`);
     after(closeBrowser);

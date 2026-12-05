@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Plain means plain.** A marked copy of an image tapcheck draws itself (a consistency sheet, a task's click path, an
+  attention heatmap) has no "plain ↔ marked" button: those images carry marks of their own, so the swap showed marks
+  either way, or swapped a click path for a different screenshot.
+- **A warning never reads as a clear answer.** A Jev answer of exactly 30% or 70% is unsure, as its verdict always was,
+  and its finding now says "Jev is unsure (yes 30%)" with what to look for, not "Jev: no (70% sure)" on a warning.
 - **A control coloured by its data is one colour.** A bare control that takes its colour from the data beside it (a ⚡
   in a green "56% BULL" or red "88% BEAR" tag) counts as one colour scheme in the consistency checks, not one per
   colour the data takes. A control with a colour of its own still counts as its own scheme.
