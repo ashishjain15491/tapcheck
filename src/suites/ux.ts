@@ -224,7 +224,7 @@ export async function run(r: Run) {
                     const res = await open(r, page, path);
                     const f = await facts(page);
                     const key = `ux-${slug(s.name)}-${vp.name}`;
-                    const shots = await slices(r, page, key, f.height, vp.height);
+                    const shots = await slices(r, page, key, f.height, vp.height, 3, { suite: S, where });
 
                     // Measured, not asked.
                     const http = res?.status() ?? 0;

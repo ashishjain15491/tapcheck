@@ -42,6 +42,7 @@ export type Config = {
     // interact: `max` crawled screens are clicked through; `submit` also sends valid input in dialog forms, which changes data.
     interact: { max: number; submit: boolean };
     audit: { max: number; skip?: RegExp }; // max: crawled pages audited on top of the screens (0: screens only); skip: paths left out
+    visual: { mask: string[]; threshold: number }; // approved screenshots: elements covered in the comparison, and the share of pixels that may differ
     // The design tokens the audit holds computed styles to; a list left out isn't checked. Colours are hex, radii and spacing px.
     design?: { colors?: string[]; fonts?: string[]; radii?: number[]; spacing?: number[] };
     security: { csrf?: Csrf; allowedHosts: string[]; publicWrites?: RegExp }; // publicWrites: routes that write without sign-in on purpose
@@ -176,6 +177,17 @@ function gates(v: unknown): Gate[] {
         if (g.rerun !== undefined && typeof g.rerun !== 'boolean') fail(`${at}.rerun`, 'must be true or false');
         return { name: str(g.name, `${at}.name`)!, run: str(g.run, `${at}.run`)!, timeout, warn: g.warn === true, rerun: g.rerun !== false };
     });
+}
+
+function visual(v: any): Config['visual'] {
+    if (v === undefined) return { mask: [], threshold: 0.001 };
+    if (!v || typeof v !== 'object' || Array.isArray(v)) fail('visual', 'must be {mask?, threshold?}');
+    const mask = v.mask ?? [];
+    if (!Array.isArray(mask)) fail('visual.mask', 'must be a list of CSS selectors');
+    mask.forEach((m: unknown, i: number) => str(m, `visual.mask[${i}]`));
+    const threshold = v.threshold ?? 0.001;
+    if (typeof threshold !== 'number' || threshold < 0 || threshold >= 1) fail('visual.threshold', 'must be a share of the pixels, from 0 up to (not including) 1');
+    return { mask, threshold };
 }
 
 function stub(v: any, root: string): Config['stub'] {
@@ -360,7 +372,7 @@ export function check(raw: any, root = process.cwd()): Config {
         mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers },
         i18n: { keys: str(raw.i18n?.keys, 'i18n.keys', true) }, loginPaths: regex(raw.loginPaths, 'loginPaths', '/(login|sign-?in|two-factor|2fa)(/|$)'),
         crawl: { max, skip: regex(c.skip, 'crawl.skip', DEFAULT_SKIP) }, interact: { max: interactMax, submit: it.submit === true },
-        audit: { max: auditMax, skip: au.skip === undefined ? undefined : regex(au.skip, 'audit.skip', '') }, design: design(raw.design), security: { csrf, allowedHosts, publicWrites: s.publicWrites === undefined ? undefined : regex(s.publicWrites, 'security.publicWrites', '') }, viewports, devices, out: str(raw.out ?? '.tapcheck', 'out')! };
+        visual: visual(raw.visual), audit: { max: auditMax, skip: au.skip === undefined ? undefined : regex(au.skip, 'audit.skip', '') }, design: design(raw.design), security: { csrf, allowedHosts, publicWrites: s.publicWrites === undefined ? undefined : regex(s.publicWrites, 'security.publicWrites', '') }, viewports, devices, out: str(raw.out ?? '.tapcheck', 'out')! };
 }
 
 export function load(file = 'tapcheck.yml'): Config {

@@ -11,6 +11,11 @@
   makes it a warning starting `flaky:` with the first failure, instead of a fail. A flow's second run keeps its
   screenshots under `<side>/rerun/`. `rerun: false` on a gate or in a flow's export keeps it to one run, for a slow
   gate or a flow whose second run would repeat what it changed. A gate that timed out isn't run again.
+- **Screenshots compared with the approved ones.** `APPROVE=1` saves each screen's screenshots (the audit's desktop
+  look, ux's per viewport) under `tapcheck-approved/<platform>/`, with Jev's answers about them. Later runs compare
+  each screen, with `visual.mask` covering live data: "looks as approved" passes, or warns with an image of the
+  approved shot, this one and the changed pixels in red. A screen that matches exactly gets Jev's approved answers
+  back instead of a new call. The pixel diff runs in the browser: no new dependency.
 - **Core Web Vitals.** The crawl reports each page's LCP (under 2.5 s) and CLS (under 0.1), and `interact` the
   slowest click on each screen (INP, under 200 ms), with web.dev's thresholds: needs improvement or poor is a warning,
   like a slow page. Measured with the browser's own PerformanceObserver in tapcheck's browser, so they are lab

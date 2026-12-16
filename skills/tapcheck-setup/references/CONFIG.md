@@ -57,6 +57,10 @@ audit:
   max: 0                            # crawled pages audited on top of the screens (default 0: the screens only)
   skip: "/(editor|canvas)(/|$)"     # paths the audit leaves out (no default)
 
+visual:                             # approved screenshots, once tapcheck-approved/ exists (APPROVE=1); see below
+  mask: [".price", "time"]          # covered in the comparison: live data (Jev still sees it)
+  threshold: 0.001                  # share of pixels that may differ and still match (default 0.001)
+
 design:                             # optional design tokens; the audit warns about computed styles outside them. See below
   colors: ["#1f2937", "#ffffff"]
   fonts: [Inter]
@@ -227,6 +231,21 @@ side, the desktop `visual:` findings are `audit`'s (ux asks those questions only
 `^audit: visual: …` for a desktop screen. Keep each rule narrow (one
 check, on the screens it is right for) and give a reason a reviewer would accept: never use it to hide a real problem,
 such as an accessibility violation, which no product convention excuses. A part that couldn't run can't be expected.
+
+## visual (approved screenshots)
+
+`APPROVE=1` saves each screen's screenshots as the approved ones: the audit's desktop look and the ux suite's look at
+each viewport, per side, under `tapcheck-approved/<platform>/` next to `tapcheck.yml` (one folder per platform:
+macOS and Linux draw fonts differently, so approve on the platform CI runs on). Commit the folder, so a pull request
+shows which screens' approvals changed. Jev's answers about them are saved there too, in `jev.json`.
+
+Once the folder exists, every run also shoots those screens with `visual.mask` covered and compares them, giving one
+"looks as approved" finding per screen and size: a pass; a warning that says how much changed, with an image of the
+approved shot, this one and the changed pixels in red; or info when a screen has no approved shot yet. A difference
+under `visual.threshold` (default 0.001 of the pixels) still matches. A screen that matches exactly gets Jev's approved
+answers back instead of a new Jev call, which is what makes repeat runs cheap. Mask what changes on its own (prices,
+dates, avatars): an unmasked one changes the screen on every run. `APPROVE=1` approves every screen that run looks
+at; review the changed images in git and keep only the ones you meant.
 
 ## gates and routes (the `code` part)
 
@@ -464,6 +483,7 @@ check off for the run. The sign-in browser of a `form` login doesn't get these s
 | `LOGIN=1` | sign in again by hand on `manual` sides |
 | `DEVICES=desktop,tablet` | only these kinds of device this run (overrides `devices`): `desktop`, `tablet`, `mobile` or `all` |
 | `CONTRACT_UPDATE=1` | accept the current JSON response shapes as the contract baseline (new endpoints are added without it) |
+| `APPROVE=1` | save this run's screenshots, and Jev's answers about them, as the approved ones (see visual) |
 | `TAPCHECK_CONFIG=path` | another config file instead of `./tapcheck.yml` |
 
 Tags: each suite's name, each side's name, `jev` (ux, usability), `measured` (everything else), `code`, `flow`, and

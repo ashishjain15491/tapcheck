@@ -20,7 +20,8 @@ to prove it by running the same check again.
 1. **Never make a finding pass by weakening the check.** That means: no raising or removing a threshold; no adding
    to `crawl.skip`, `audit.skip`, `security.allowedHosts` or `security.publicWrites`; no adding a value to `design:` because a
    page uses it; no lowering `interact.max` or `audit.max`; no deleting a screen, task, gate, route or
-   flow step; no `warn: true` on a gate; no `CONTRACT_UPDATE=1`; no editing `done`/`notDone`/`optimal` until the
+   flow step; no `warn: true` on a gate; no `CONTRACT_UPDATE=1`; no `APPROVE=1` or wider `visual.mask` or
+   `visual.threshold` to make a "looks as approved" warning go away; no editing `done`/`notDone`/`optimal` until the
    task passes; no `SKIP` to hide a part; no linter ignore comments or loosened linter config; no editing tapcheck's
    own source. If one of these really is the right answer (a third-party host is intended, an API change was
    deliberate), that is the user's decision: ask, and say what would then stop being checked.

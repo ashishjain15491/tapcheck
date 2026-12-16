@@ -26,6 +26,7 @@ import { device, mainViewport, type Config } from '../config.ts';
 import { context, esc, hashRoute, itemStarts, launch, marked, open, resolve, SessionExpired, settle, slices, slug, type Run, type Viewport } from '../browser.ts';
 import { ask, BudgetReached, img, looked, whyOff } from '../jev.ts';
 import { POPUP_VISUAL, VISUAL } from '../questions.ts';
+import { inUse } from '../approved.ts';
 import { AXE, toMain } from './a11y.ts';
 import { UNSAFE } from './usability.ts';
 import { visual } from './ux.ts';
@@ -426,7 +427,9 @@ export async function run(r: Run) {
             const use = values.get(value) ?? values.set(value, { n: 0, at: `${at} on ${t.name}` }).get(value)!;
             use.n++;
         }
-        const shots = jevOff ? undefined : await slices(r, page, key, await page.evaluate(() => document.documentElement.scrollHeight), desktop.height);
+        // Shot for Jev's look, or for the comparison with approved screenshots, which needs no Jev.
+        const taken = jevOff && !inUse(r.cfg) ? undefined : await slices(r, page, key, await page.evaluate(() => document.documentElement.scrollHeight), desktop.height, 3, { suite: S, where });
+        const shots = jevOff ? undefined : taken;
         await emit(page, t, desktop.name, where, { ...m.problems, 'focus ring on every Tab stop': await noFocusRing(page) }, shots, m.capped);
         if (shots) {
             await look(where, key, { screen: t.name, viewport: `${desktop.name}, ${desktop.width} × ${desktop.height} px`, note: shots.length > 1 ? 'The screenshots are consecutive slices of one screen, top to bottom.' : undefined }, VISUAL, shots);

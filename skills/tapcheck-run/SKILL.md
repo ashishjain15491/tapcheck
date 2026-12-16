@@ -131,6 +131,11 @@ After a `RECORD=1` run, `report.html` and `REPORT.md` end with a Recordings list
 (`<side>/videos/*.webm`) and the trace with its command, `npx playwright show-trace <file>`. Give the user that
 command for the failing part; the trace viewer opens a window, so don't run it yourself unless asked.
 
+A "looks as approved" warning means a screen changed since its approved screenshot: show the user its evidence image
+(approved, now, and the changed pixels in red) and ask whether the change is intended. Only on their yes, run again
+with `APPROVE=1`, which approves every screen that run looks at, and tell them to review the changed files under
+`tapcheck-approved/` before committing.
+
 ### Coverage across runs
 
 `COVERAGE=1 TAPCHECK` runs nothing. It merges the `hits.json` of every run folder under `out` into `COVERAGE.md` next

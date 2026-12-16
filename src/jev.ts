@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { image, TypeSafeClient } from '@typesafe-ai/sdk';
+import { recall, remember } from './approved.ts';
 import type { Config } from './config.ts';
 import type { Finding } from './report.ts';
 
@@ -44,7 +45,8 @@ export function apiKey(): string | undefined {
 /** Why Jev isn't asked in this run ('JEV=off', no key), or '' when it is. */
 export const whyOff = () => (process.env.JEV === 'off' ? 'JEV=off' : client || apiKey() ? '' : 'no TYPESAFE_API_KEY');
 
-let opts: Config['jev'] & { context?: string } = { budget: 1, headers: {} };
+type Opts = Config['jev'] & { context?: string; approvals?: Config }; // approvals: the run's config, for approved screenshots' answers
+let opts: Opts = { budget: 1, headers: {} };
 let client: Client | null = null;
 let tokens = 0, calls = 0, cached = 0, ms = 0;
 export const payloads: unknown[] = [];
@@ -53,7 +55,7 @@ export const looked = new Set<string>();
 const memo = new Map<string, any>();
 
 /** Starts a run: its budget and headers, counters and memo cleared. A self-check passes a fake client; nothing then reaches the network. */
-export function setup(jev: Config['jev'] & { context?: string }, fake?: Client) {
+export function setup(jev: Opts, fake?: Client) {
     opts = jev;
     client = fake ?? null;
     tokens = calls = cached = ms = 0;
@@ -71,6 +73,9 @@ export async function ask(label: string, state: unknown, questions: Record<strin
     for (const f of images) hash.update(readFileSync(f));
     const key = hash.digest('hex');
     if (memo.has(key)) { cached++; payloads.push({ label, cached: true, images }); return memo.get(key); }
+    // A screen that looks exactly as approved gets the answers Jev gave when it was approved.
+    const kept = recall(opts.approvals, label, questions, images, model);
+    if (kept) { cached++; memo.set(key, kept.answer); payloads.push({ label, cached: true, approved: kept.at, images }); return kept.answer; }
     if (spent() >= opts.budget) throw new BudgetReached(`Jev budget of $${opts.budget} reached (raise jev.budget or JEV_BUDGET)`);
     if (!client) {
         const key = apiKey();
@@ -91,6 +96,7 @@ export async function ask(label: string, state: unknown, questions: Record<strin
     tokens += r.usage.input_tokens ?? 0;
     payloads.push({ label, model: model ?? 'default', ms: took, input_tokens: r.usage.input_tokens, state: shown, images, questions });
     memo.set(key, r.answers);
+    remember(opts.approvals, label, questions, images, r.answers, model);
     return r.answers;
 }
 export const img = (file: string) => image(readFileSync(file));

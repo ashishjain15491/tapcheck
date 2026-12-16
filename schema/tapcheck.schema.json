@@ -109,6 +109,15 @@
                 "skip": { "$ref": "#/definitions/text", "description": "Regular expression (case-insensitive) of paths the audit leaves out, e.g. a canvas or an editor: /(editor|canvas)(/|$)." }
             }
         },
+        "visual": {
+            "description": "Approved screenshots, once tapcheck-approved/<platform>/ exists next to this file (APPROVE=1 makes it): each screen the audit and ux suites look at is compared with its approved shot.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "mask": { "description": "CSS selectors of elements covered in the comparison: live data such as prices, dates or clocks. Jev still sees them.", "type": "array", "items": { "$ref": "#/definitions/text" }, "default": [] },
+                "threshold": { "description": "The share of a screenshot's pixels that may differ and still match (0.001: one pixel in a thousand).", "type": "number", "minimum": 0, "exclusiveMaximum": 1, "default": 0.001 }
+            }
+        },
         "design": {
             "description": "The design tokens. The audit lists computed styles that are not among them as warnings; a list left out isn't checked.",
             "type": "object",

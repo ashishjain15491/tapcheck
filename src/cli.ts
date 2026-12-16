@@ -23,6 +23,8 @@
  *                                   with `serial: true` runs alone; the suites still run one by one
  *   BASELINE=base/findings.json tapcheck   a fail or warn that earlier run (main's, say) already had is known: an info
  *                                   row that doesn't fail this run. A run folder works too
+ *   APPROVE=1 tapcheck              save the screens' screenshots, and Jev's answers about them, as the approved ones
+ *                                   (tapcheck-approved/<platform>/); later runs compare with them and reuse the answers
  *   LIST=1 tapcheck                 print the parts and their tags, mark what would run, and exit
  *   JEV=off tapcheck                skip the suites Jev judges (ux, usability) and audit's Jev looks; also skipped when there is no key
  *   JEV_BUDGET=0.5 tapcheck         the most to spend on Jev this run, in USD (default jev.budget, or 1)
@@ -62,6 +64,7 @@ import { banners, closeBrowser, countdown, launch, recordings, SessionExpired, s
 import { coverage, hits } from './coverage.ts';
 import { routes } from './routes.ts';
 import * as jev from './jev.ts';
+import * as approved from './approved.ts';
 import { loadFlows, runFlow } from './flow.ts';
 import { expected, findings, knownFrom, record, write, type Finding } from './report.ts';
 import { start as startStub } from './stub.ts';
@@ -150,7 +153,7 @@ if (!chosen.length) {
 }
 console.log(`Running: ${chosen.map((p) => p.name).join(', ')}${cfg.devices.length < 3 ? ` (devices: ${cfg.devices.join(', ')})` : ''}`);
 
-jev.setup({ ...cfg.jev, context: cfg.context });
+jev.setup({ ...cfg.jev, context: cfg.context, approvals: cfg });
 // Why the Jev parts are skipped, or '' when they run. Once the budget is reached it says so, and the rest are skipped too.
 let jevOff = jev.whyOff();
 const jevParts = chosen.filter((p) => p.tags.includes('jev'));
@@ -281,6 +284,7 @@ try {
     const asked = jevAsked || u.calls + u.cached > 0; // audit asks Jev too, and isn't a Jev part
     const note = asked ? `Jev: ${u.calls} calls (avg ${u.avgMs} ms, ${u.cached} from cache), ${u.tokens} input tokens, $${u.usd} of the $${u.budget} budget` : undefined;
     if (asked) jev.savePayloads(dir);
+    approved.save(cfg);
     // Every part that didn't run gets a finding of its own, so the report (not just this terminal) says which and why.
     // Skipped Jev parts are neither passed nor failed (info); a part that couldn't run counts as failed.
     for (const p of chosen) {

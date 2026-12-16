@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from 'playwright';
 import type { Config, Screen, Side } from './config.ts';
+import { compare, inUse } from './approved.ts';
 import { expected, type Finding } from './report.ts';
 
 export type Viewport = Config['viewports'][number];
@@ -435,7 +436,11 @@ export const itemStarts = (page: Page) => page.evaluate(() => {
 /** layout() at the moment each slice was taken, by its file: Jev's boxes on a slice are read against it. */
 export const shotLayout = new Map<string, Awaited<ReturnType<typeof layout>>>();
 
-export async function slices(r: Run, page: Page, key: string, height: number, vh: number, max = 3) {
+/**
+ * The screen as up to `max` screenshots, top to bottom (the page, or its main scrolling panel). With approved
+ * screenshots in use and `as` given, they are also compared with the approved ones (see approved.ts).
+ */
+export async function slices(r: Run, page: Page, key: string, height: number, vh: number, max = 3, as?: { suite: string; where: string }) {
     mkdirSync(`${r.dir}/shots`, { recursive: true });
     const panel = height >= vh * 1.25 ? null : await page.evaluate(() => {
         let best: Element | null = null, area = 0;
@@ -451,13 +456,23 @@ export async function slices(r: Run, page: Page, key: string, height: number, vh
     const total = panel?.total ?? height, step = panel?.step ?? vh;
     const n = Math.min(max, Math.max(1, Math.ceil(total / step)));
     const out: string[] = [];
-    for (let i = 0; i < n; i++) {
+    const go = async (i: number) => {
         await page.evaluate((y) => { const el = document.querySelector('[data-tapcheck-slices]'); if (el) el.scrollTop = y; else scrollTo(0, y); }, i * step);
         await page.waitForTimeout(250);
+    };
+    for (let i = 0; i < n; i++) {
+        await go(i);
         const file = `${r.dir}/shots/${key}-${i + 1}.png`;
         await page.screenshot({ path: file });
         shotLayout.set(file, await layout(page));
         out.push(file);
+    }
+    if (as && inUse(r.cfg)) {
+        const rec = (f: Omit<Finding, 'suite' | 'side' | 'where' | 'check'>) => r.record({ suite: as.suite, where: as.where, check: 'looks as approved', ...f });
+        await compare(r.cfg, page, rec, r.side.name, key, out, async (i) => {
+            await go(i);
+            return page.screenshot({ mask: r.cfg.visual.mask.map((m) => page.locator(m)), maskColor: '#808080', animations: 'disabled' });
+        });
     }
     await page.evaluate((at) => {
         const el = document.querySelector('[data-tapcheck-slices]');

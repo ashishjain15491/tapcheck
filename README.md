@@ -38,6 +38,10 @@ skipped and everything else runs.
 Everything runs on desktop, tablet and phone sizes by default. An app built for fewer sets `devices: [desktop]` (or
 `[desktop, tablet]`, `[mobile]`), and the sizes it isn't built for are left out of every suite.
 
+`APPROVE=1` saves each screen's screenshots as approved (commit `tapcheck-approved/`). Later runs compare with them,
+mask live data you list in `visual.mask`, warn with a diff image when a screen changed, and reuse Jev's answers for
+screens that didn't, so a repeat run costs less.
+
 `MARK=1` puts a marked screenshot first in each failing or warning finding: a banner saying the check, and a numbered
 box and a note on each element at fault. A Jev finding says its question and the answer in words, and a failing visual
 check is boxed where Jev places it, marks or not. To check a release or a pull request item by item, the `tapcheck-verify` skill
