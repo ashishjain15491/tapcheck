@@ -61,7 +61,7 @@ Open the evidence before the code: the screenshot, and the JSON that goes with t
 | `audit` | on a screen at a size: text cut off, controls overlapping, a target under 24 px, a leaked placeholder (`undefined`, `{{name}}`), an image without `alt`, no focus ring, a menu or dialog off the screen, poor contrast or a white background in dark mode (contrast that fails only in dark). Dialogs are measured once their content has loaded. Warnings: several looks for one kind of control, mixed label case, styles outside `design:` | `<side>/audit.json`; the screenshot in `<side>/shots/audit-*.png` (`*-where-*.png` boxes where Jev places a visual fault); for a consistency warning, `consistency-*.png` with an example of each look and the screen it is on | CSS at that width or colour scheme; the shared button and field styles (fix the odd one out, not every page); the template for placeholders and `alt`. Consistency and token warnings are product decisions (rule 4) |
 | `ux` (fail) | a measured fact (sideways scroll, a control off the screen, more than one h1, a raw translation key) or a clear Jev verdict on the screenshot. `design: cta`, `cta label` and the attention check are info, "no main call to action on this screen", where there is none | `<side>/shots/` (`*-where-*.png` boxes where Jev places a visual fault) | CSS and layout at that viewport; the template; the translation file for a missing key |
 | `usability` (fail) | a first-time user didn't reach the task's screen, took a longer path, or hit dead clicks or errors; a click that failed names its control (`click failed on "<label>"`) and why (what covered it, or that it was hidden or moving), and a control something covers is never offered | `<side>/clickstream.json`, the clickstream image and the screen it stopped on | navigation and labels; a control that does nothing; usually a product decision (rule 4) |
-| `flow-<name>` | a step of the project's own flow threw | the step's screenshot; the flow file named by `flows:` | the app code the step exercises. Change the flow file only if it is plainly out of date with an intended change, and say so |
+| `flow-<name>` | a step of the project's own flow threw; with `steps` in its export, the check is that step's line in plain English, and "never run" or "steps in order" means the flow's code doesn't follow its lines | the step's screenshot; the flow file named by `flows:` | the app code the step exercises. Change the flow file only if it is plainly out of date with an intended change: see "A flow step the app outgrew" below |
 
 Search the code for the text in the finding: the path, the selector, the header name, the visible label. A finding
 on every page points at a layout or middleware; on one page, at that page's template or handler.
@@ -87,6 +87,13 @@ JEV_BUDGET=0.25 ONLY=ux-public TAPCHECK
 Read the new `findings.json` (a new `run-*` folder each time) and check that this finding is now `pass` and that
 nothing that passed before in this part now fails. Repeat until the part has no failures you are allowed to fix. If
 the same finding survives two attempts, stop and re-read the evidence rather than trying a third variation.
+
+**A flow step the app outgrew.** When a flow step fails because the app changed on purpose (a button renamed, a field
+moved, a page split in two; the commit or the user says so), and the flow has `steps`, rewrite only that step's code
+from its line: read the line, the screenshot and the app's current templates, write the step so it does what the line
+says, and run the flow again. Show the user the diff of the flow file with the line it implements, and keep it only
+on their yes. Never edit the line itself to fit the app, and never loosen the step's check: if the line no longer
+holds, that is the finding. A flow without `steps`: say what the step did and what you would change, and ask first.
 
 If the app was already running when tapcheck started, tapcheck used it as it was: restart or rebuild it so the
 rerun sees your change.

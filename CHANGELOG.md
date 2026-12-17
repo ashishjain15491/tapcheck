@@ -11,6 +11,10 @@
   makes it a warning starting `flaky:` with the first failure, instead of a fail. A flow's second run keeps its
   screenshots under `<side>/rerun/`. `rerun: false` on a gate or in a flow's export keeps it to one run, for a slow
   gate or a flow whose second run would repeat what it changed. A gate that timed out isn't run again.
+- **Flows in plain English.** A flow can export `steps`, its journey as lines of plain English; each line names one
+  `t.step`, and tapcheck fails a line no step ran ("never run", or info "not reached" after a failed step) and steps
+  run out of order. The new `tapcheck-flows` skill writes a flow from lines you give it and runs it until it passes;
+  `tapcheck-fix` rewrites a step from its line when the app changed on purpose, and keeps it only on your yes.
 - **Screenshots compared with the approved ones.** `APPROVE=1` saves each screen's screenshots (the audit's desktop
   look, ux's per viewport) under `tapcheck-approved/<platform>/`, with Jev's answers about them. Later runs compare
   each screen, with `visual.mask` covering live data: "looks as approved" passes, or warns with an image of the

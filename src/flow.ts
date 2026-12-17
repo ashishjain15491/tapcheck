@@ -57,8 +57,12 @@ export type { Mark, MarkKind } from './browser.ts';
  * serial: with `parallel` above 1, this flow runs alone, after the flows before it end and before the ones after it start
  * (for a flow that changes data the others read, stub rules or the whole Mailpit inbox).
  * item: the release item this flow verifies, in the release note's words; it makes the flow a verify flow.
+ * steps: the flow in plain English, a line per step ('Add a fern to the cart', 'The cart total is €12.50'). Each line
+ *   is the name of one t.step, run in this order: a line no step ran fails ("never run"), or is info ("not reached")
+ *   when an earlier step failed or the flow stopped; steps run out of order fail "steps in order". The tapcheck-flows
+ *   skill writes a flow from such lines, and tapcheck-fix rewrites a step from its line when the app changed on purpose.
  */
-export type Flow = { name: string; side?: string; timeout?: number; serial?: boolean; rerun?: boolean; item?: string; run: (t: T) => Promise<void> };
+export type Flow = { name: string; side?: string; timeout?: number; serial?: boolean; rerun?: boolean; item?: string; steps?: string[]; run: (t: T) => Promise<void> };
 /** A flow as loaded: its side settled and its part name. */
 export type Loaded = Required<Omit<Flow, 'item'>> & { item?: string; part: string };
 /** One message in Mailpit. headers: every header by name, as Mailpit spells it ("List-Unsubscribe"), each with its values. */
@@ -81,6 +85,8 @@ export class T {
     private current?: Page; // the page last handed out: goto() drives it, a failed step shows it
     private cleanups: (() => unknown)[] = [];
     private shots = 0;
+    private ran: string[] = []; // the steps started, by name, in order
+    private stepFailed = false;
     private dead = false; // past the flow's timeout: what it still records is dropped
     private abort = new AbortController();
     /** Aborted when the flow runs out of time: pass it to long waits of your own, or check `t.signal.aborted` in a loop. */
@@ -100,6 +106,21 @@ export class T {
 
     /** Stops the flow at its timeout: later findings are dropped and `t.signal` is aborted. */
     kill(why: string) { this.dead = true; this.abort.abort(new Error(why)); }
+
+    /** The flow's `steps` against the steps it ran: recorded even past the timeout, as the cleanups' findings are. */
+    listed(stopped: boolean) {
+        const rec = (check: string, status: Finding['status'], detail: string) => this.r.record({ suite: this.flow.part, where: this.flow.name, check, status, detail });
+        const short = stopped || this.stepFailed;
+        let last = -1;
+        const late: string[] = [];
+        for (const line of this.flow.steps) {
+            const at = this.ran.indexOf(line);
+            if (at < 0) rec(line, short ? 'info' : 'fail', short ? 'not reached: an earlier step failed or the flow stopped' : 'never run: the flow has no t.step named with this line of `steps`');
+            else if (at < last) late.push(line);
+            else last = at;
+        }
+        if (late.length) rec('steps in order', 'fail', `ran before the line above them in \`steps\`: ${late.map((l) => `"${l}"`).join(', ')}`);
+    }
 
     /** Past the timeout every t.* call but a cleanup's throws, so the abandoned run() stops at its next one. */
     private alive() { if (!this.live()) throw this.signal.reason; }
@@ -205,6 +226,7 @@ export class T {
         const t0 = Date.now();
         const done = (mark: string) => { if (this.live()) process.stdout.write(`    ${this.r.prefix ?? ''}${mark} ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)\n`); }; // progress, one line a step
         this.r.step = name; // what the step reaches is filed under it (hits.json)
+        this.ran.push(name);
         try {
             const out = await fn();
             if (out && typeof out === 'object') { this.record({ ...base, status: 'warn', detail: out.warn }); done('!'); }
@@ -215,6 +237,7 @@ export class T {
             let shot: string | undefined = `${this.r.dir}/shots/${this.flow.part}-${String(++this.shots).padStart(3, '0')}-${slug(name)}.png`;
             mkdirSync(`${this.r.dir}/shots`, { recursive: true });
             if (!page || page.isClosed() || !(await page.screenshot({ path: shot }).then(() => true, () => false))) shot = undefined;
+            this.stepFailed = true;
             this.record({ ...base, status: 'fail', evidence: shot ? [shot] : undefined,
                 detail: [String((e as Error).message ?? e).split('\n').slice(0, 6).join(' ⏎ ').slice(0, 800), seen.length ? `console: ${seen.slice(0, 3).join(' | ').slice(0, 300)}` : ''].filter(Boolean).join(' · ') });
             done('✗');
@@ -476,10 +499,12 @@ export async function loadFlows(cfg: Config): Promise<Loaded[]> {
             if (f.timeout !== undefined && !(Number.isFinite(f.timeout) && f.timeout > 0)) throw new Error(`${file}: timeout must be a number of seconds above 0.`);
             if (f.serial !== undefined && typeof f.serial !== 'boolean') throw new Error(`${file}: serial must be true or false.`);
             if (f.rerun !== undefined && typeof f.rerun !== 'boolean') throw new Error(`${file}: rerun must be true or false.`);
+            if (f.steps !== undefined && (!Array.isArray(f.steps) || f.steps.some((x) => typeof x !== 'string' || !x.trim()) || new Set(f.steps).size !== f.steps.length))
+                throw new Error(`${file}: steps must be a list of different lines of text, one per step.`);
             if (f.item !== undefined && (typeof f.item !== 'string' || !f.item.trim())) throw new Error(`${file}: item must be the release item this flow verifies, as text.`);
             const part = `flow-${slug(f.name).replace(/_/g, '-')}`;
             if (out.some((o) => o.part === part)) throw new Error(`${file}: another flow is already called "${f.name}" (part ${part}).`);
-            out.push({ name: f.name, side, timeout: f.timeout ?? 3600, serial: f.serial ?? false, rerun: f.rerun ?? true, item: f.item, run: f.run, part });
+            out.push({ name: f.name, side, timeout: f.timeout ?? 3600, serial: f.serial ?? false, rerun: f.rerun ?? true, item: f.item, steps: f.steps ?? [], run: f.run, part });
         }
     }
     return out;
@@ -499,5 +524,6 @@ export async function runFlow(flow: Loaded, r: Run, stubUrl?: string) {
     });
     const running = flow.run(t);
     running.catch(() => {}); // abandoned at the timeout, it ends by throwing at its next t.* call: not an unhandled rejection
-    try { await Promise.race([running, limit]); } finally { clearTimeout(timer); await t.finish(); await t.close(); }
+    let stopped = true;
+    try { await Promise.race([running, limit]); stopped = false; } finally { clearTimeout(timer); t.listed(stopped); await t.finish(); await t.close(); }
 }

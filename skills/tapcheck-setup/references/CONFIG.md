@@ -382,7 +382,7 @@ whose second run would repeat what it changed (an order placed, an email sent). 
 context, starting them in file order; the suites still run one by one. It suits flows that each make their own data,
 and the app has to handle that many users at once (a PHP built-in server needs `PHP_CLI_SERVER_WORKERS`, a queue
 more than one worker). A flow that changes what others read (shared seed data, stub rules, `t.mail.clear()`) says
-`serial: true` in its export: it waits for the running flows to end and runs alone. Step lines in the terminal then
+`serial: true` in its export: it waits for the running flows to end and runs alone. `steps: ['Open the shop', 'Add a fern to the cart']` in its export keeps the flow in plain English: each line names one `t.step`, run in that order. A line no step ran fails "never run" (or is info, "not reached", after a failed step or a stopped flow), and steps run out of order fail "steps in order". The `tapcheck-flows` skill writes such flows. Step lines in the terminal then
 start with the flow's part name. Default 1: one flow at a time, as before. Past the timeout only what a cleanup awaits itself may use `t.*`; a
 Playwright handler it adds (`page.on(…)`) needs `AsyncResource.bind` from `node:async_hooks` to count as the cleanup's. The file format and the `t` helpers (`t.goto`, `t.page`, `t.step`,
 `t.use`, `t.expect`, `t.note`, `t.mark`, `t.untested`, `t.jev`, `t.ask`, `t.reach`, `t.cleanup`, `t.stub`, `t.routeOutside`, `t.mail`) are described at the
