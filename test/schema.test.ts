@@ -76,7 +76,7 @@ test('schema: what src/config.ts refuses, the schema refuses too', () => {
         ['app.resetWhen', (c) => { c.app = { resetWhen: ['database/**'] }; }], ['coverage.reasons', (c) => { c.coverage = { reasons: [{ match: 'x' }] }; }],
         ['stub.dns.port', (c) => { c.stub.dns = { port: 0 }; }], ['stub.dns.records', (c) => { c.stub.dns = { records: [{ name: 'a.test', type: 'SRV', values: ['x'] }] }; }],
         ['stub.dns.defaultA', (c) => { c.stub.dns = { defaultA: 'localhost' }; }],
-        ['jev.budget', (c) => { c.jev = { budget: 0 }; }], ['viewports', (c) => { c.viewports = []; }], ['security.csrf', (c) => { c.security = { csrf: { path: '/orders' } }; }],
+        ['jev.budget', (c) => { c.jev = { budget: 0 }; }], ['jev.model', (c) => { c.jev = { model: '' }; }], ['viewports', (c) => { c.viewports = []; }], ['security.csrf', (c) => { c.security = { csrf: { path: '/orders' } }; }],
         ['browser.args', (c) => { c.browser = { args: ['headless'] }; }], ['marks', (c) => { c.marks = 'yes'; }], ['sides', (c) => { c.sides = { verify: {} }; }],
     ];
     for (const [name, change] of wrong) {

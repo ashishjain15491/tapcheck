@@ -85,6 +85,10 @@ jev:
   budget: 1                         # most USD one run may spend on Jev (default 1; checked before each request, so a run
                                     # can go over by one request); JEV_BUDGET overrides it. Reaching it exits 1.
   headers: {}                       # extra headers sent with every Jev request
+  model: jev-latest                 # the TypeSafe model for every Jev question but the box ones, which stay on jev-preview
+                                    # (default: TypeSafe's own, TYPESAFE_DEFAULT_MODEL else jev-latest); JEV_MODEL overrides
+                                    # it. The run note names the model that answered. The budget is counted at Jev's price,
+                                    # and approved answers are kept per model, so a new model is asked again.
 
 i18n:
   keys: <command>                   # prints one translation key per line; ux then flags pages showing a raw key. Only dotted keys (orders.title) count
@@ -473,6 +477,7 @@ check off for the run. The sign-in browser of a `form` login doesn't get these s
 | `CHANGED=origin/main` | of the chosen parts, only those whose files changed since the branch point with that git ref: QA for a pull request (needs the ref fetched) |
 | `JEV=off` | skip `ux`, `usability` and `audit`'s Jev looks; they are also skipped when there is no `TYPESAFE_API_KEY` |
 | `JEV_BUDGET=0.5` | most USD to spend on Jev this run (overrides `jev.budget`) |
+| `JEV_MODEL=jev-latest` | the TypeSafe model for this run's Jev questions, but the box ones (overrides `jev.model`) |
 | `RESET=1` | run `app.reset` first |
 | `HEADED=1` | a visible browser instead of a headless one |
 | `SLOWMO=150` | wait that many milliseconds between browser actions |

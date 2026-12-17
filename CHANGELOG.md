@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Choice of judge model.** `jev.model` (or `JEV_MODEL` for one run) names the TypeSafe model that answers every Jev
+  question but the box ones, which stay on `jev-preview`; left out, TypeSafe's default answers as before. The run note
+  names the model that answered, the memo and approved answers are kept per model, and a failed request names the
+  model, so a misspelt one is plain.
 - **Fail only on what's new.** `BASELINE=<findings.json or run folder>` (the Action's `baseline` input) compares the
   run with an earlier one, main's say: a fail or warning the baseline already had, as bad or worse, becomes a known
   info row and doesn't fail the run, so CI on a long first report can stay on. A new finding, or a warning that is now

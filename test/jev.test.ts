@@ -42,6 +42,21 @@ test('memo: the same request is answered once', async () => {
     assert.equal(c.calls, 2);
 });
 
+test('model: jev.model answers every question but a pinned one, and keys the memo', async () => {
+    const sent: (string | undefined)[] = [];
+    const fake: Client = { systemOne: async (r) => { sent.push(r.model); return { answers: { ok: { noul: 0.9 } }, model: r.model ?? 'jev-latest', usage: { input_tokens: 1 } }; } };
+    setup({ budget: 1, headers: {} }, fake);
+    await ask('a', { n: 1 }, {}, []);
+    setup({ budget: 1, headers: {}, model: 'jev-x' }, fake);
+    await ask('a', { n: 1 }, {}, []);
+    await ask('b', { n: 1 }, {}, [], 'jev-preview'); // a box question keeps its own model
+    await ask('c', { n: 1 }, {}, []); // memo: same request, same model
+    assert.deepEqual(sent, [undefined, 'jev-x', 'jev-preview']);
+    assert.deepEqual(usage().models, ['jev-x', 'jev-preview']);
+    setup({ budget: 1, headers: {}, model: 'jev-x' }, { systemOne: async () => { throw new Error('unknown model'); } });
+    await assert.rejects(ask('d', { n: 2 }, {}, []), /unknown model \(model jev-x\)/);
+});
+
 test('budget: no request is sent once it is spent', async () => {
     const c = counting(30_000_000); // about $1.26 a call
     setup({ budget: 1, headers: {} }, c);
@@ -65,6 +80,10 @@ test('config: tasks, audience and jev', () => {
         process.env.JEV_BUDGET = 'lots';
         assert.throws(() => check({ baseUrl: 'http://x' }), /JEV_BUDGET \(environment\) must be a number/);
     } finally { delete process.env.JEV_BUDGET; }
+    assert.equal(check({ baseUrl: 'http://x', jev: { model: ' jev-x ' } }).jev.model, 'jev-x');
+    assert.throws(() => check({ baseUrl: 'http://x', jev: { model: 3 } }), /jev\.model must be the name of a TypeSafe model/);
+    process.env.JEV_MODEL = 'jev-y';
+    try { assert.equal(check({ baseUrl: 'http://x', jev: { model: 'jev-x' } }).jev.model, 'jev-y'); } finally { delete process.env.JEV_MODEL; }
 
     assert.throws(() => check({ baseUrl: 'http://x', tasks: [{ ...task, done: '' }] }), /tasks\[0\]\.done must be a non-empty string/);
     assert.throws(() => check({ baseUrl: 'http://x', tasks: [{ ...task, optimal: 0 }] }), /tasks\[0\]\.optimal must be the fewest clicks/);

@@ -53,7 +53,7 @@ export type Config = {
     context?: string; // what kind of product it is and the conventions its users expect; sent to Jev with every question
     // Findings that are right for this product: a fail or warn whose "<suite>: <check> @ <where>" matches is recorded as info, with why.
     expect: { match: RegExp; why: string }[];
-    jev: { budget: number; headers: Record<string, string> }; // budget in USD per run; headers are sent with every Jev request
+    jev: { budget: number; headers: Record<string, string>; model?: string }; // budget in USD per run; headers are sent with every Jev request; model answers every question but box ones
     i18n: { keys?: string }; // a shell command printing one translation key per line
     // CHANGED=1: which files each suite depends on, as globs on paths from the git root ("*" is every suite). A suite
     // with no globs reruns on any change. Globs are Node's path.matchesGlob: * and ** don't match names starting with a dot.
@@ -337,12 +337,14 @@ export function check(raw: any, root = process.cwd()): Config {
     }
 
     const j = raw.jev ?? {};
-    if (typeof j !== 'object' || Array.isArray(j)) fail('jev', 'must be {budget?, headers?}');
+    if (typeof j !== 'object' || Array.isArray(j)) fail('jev', 'must be {budget?, headers?, model?}');
     const budget = process.env.JEV_BUDGET !== undefined ? Number(process.env.JEV_BUDGET) : j.budget ?? 1;
     if (typeof budget !== 'number' || !(budget > 0)) fail(process.env.JEV_BUDGET !== undefined ? 'JEV_BUDGET (environment)' : 'jev.budget', 'must be a number of US dollars above 0');
     const headers = j.headers ?? {};
     if (typeof headers !== 'object' || Array.isArray(headers)) fail('jev.headers', 'must map header names to values');
     for (const [k, x] of Object.entries(headers)) str(x, `jev.headers.${k}`);
+    const model = process.env.JEV_MODEL !== undefined ? process.env.JEV_MODEL : j.model;
+    if (model !== undefined && (typeof model !== 'string' || !model.trim())) fail(process.env.JEV_MODEL !== undefined ? 'JEV_MODEL (environment)' : 'jev.model', 'must be the name of a TypeSafe model, such as jev-latest');
     if (raw.i18n !== undefined && (!raw.i18n || typeof raw.i18n !== 'object')) fail('i18n', 'must be {keys: <command printing one translation key per line>}');
 
     const changes = raw.changes ?? {};
@@ -369,7 +371,7 @@ export function check(raw: any, root = process.cwd()): Config {
     const marks = ['0', '1'].includes(process.env.MARK ?? '') ? process.env.MARK === '1' : raw.marks === true;
 
     return { root, baseUrl, app, sides, changes, marks, browser: { args }, gates: gates(raw.gates), routes: str(raw.routes, 'routes', true), stub: stub(raw.stub, root), coverage: coverage(raw.coverage), flows, parallel,
-        mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers },
+        mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers, ...(model ? { model: model.trim() } : {}) },
         i18n: { keys: str(raw.i18n?.keys, 'i18n.keys', true) }, loginPaths: regex(raw.loginPaths, 'loginPaths', '/(login|sign-?in|two-factor|2fa)(/|$)'),
         crawl: { max, skip: regex(c.skip, 'crawl.skip', DEFAULT_SKIP) }, interact: { max: interactMax, submit: it.submit === true },
         visual: visual(raw.visual), audit: { max: auditMax, skip: au.skip === undefined ? undefined : regex(au.skip, 'audit.skip', '') }, design: design(raw.design), security: { csrf, allowedHosts, publicWrites: s.publicWrites === undefined ? undefined : regex(s.publicWrites, 'security.publicWrites', '') }, viewports, devices, out: str(raw.out ?? '.tapcheck', 'out')! };

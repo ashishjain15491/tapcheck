@@ -172,7 +172,8 @@
             "additionalProperties": false,
             "properties": {
                 "budget": { "description": "Most US dollars one run may spend on Jev. JEV_BUDGET overrides it.", "type": "number", "exclusiveMinimum": 0, "default": 1 },
-                "headers": { "description": "Extra headers sent with every Jev request.", "type": "object", "additionalProperties": { "$ref": "#/definitions/text" }, "default": {} }
+                "headers": { "description": "Extra headers sent with every Jev request.", "type": "object", "additionalProperties": { "$ref": "#/definitions/text" }, "default": {} },
+                "model": { "description": "The TypeSafe model that answers every Jev question but the box ones (those stay on jev-preview). Leave it out for TypeSafe's default (TYPESAFE_DEFAULT_MODEL, else jev-latest). JEV_MODEL overrides it.", "$ref": "#/definitions/text" }
             }
         },
         "i18n": {
