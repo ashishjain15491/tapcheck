@@ -4,10 +4,11 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
-import { closeBrowser, context, open, type Run } from '../src/browser.ts';
+import { closeBrowser, context, open, type Run, type Visited } from '../src/browser.ts';
 import { check } from '../src/config.ts';
 import type { Finding } from '../src/report.ts';
 import * as crawl from '../src/suites/crawl.ts';
+import { taskIdeas } from '../src/suites/crawl.ts';
 import * as interact from '../src/suites/interact.ts';
 
 test('crawl: the route list seeds the queue and gives route coverage', async () => {
@@ -39,6 +40,19 @@ test('crawl: the route list seeds the queue and gives route coverage', async () 
     assert.deepEqual(found.find((f) => f.check === 'route coverage'), { suite: 'crawl', where: 'routes', check: 'route coverage', status: 'info',
         detail: `3/6 GET routes reached; unreached in ${tmp}/missed-routes.json` });
     assert.deepEqual(JSON.parse(readFileSync(`${tmp}/missed-routes.json`, 'utf8')), ['/admin', '/plants/{id}/care', '/account']);
+    // A route-list page (/about) has no click path, so the one idea is the page a link reached.
+    assert.deepEqual(JSON.parse(readFileSync(`${tmp}/task-ideas.json`, 'utf8')), [{ kind: '/plants/:id', page: '/plants/7', title: 't', heading: 't', from: '/', path: ['/', '/plants/7'], optimal: 1 }]);
+});
+
+test('task ideas: one page of each kind, deepest first, with the clicks from its start', () => {
+    const p = (path: string, depth: number, via?: string, more: Partial<Visited> = {}): Visited => ({ path, status: 200, finalPath: path, ms: 1, errors: [], links: [], depth, via, title: path, ...more });
+    const pages = [p('/', 0), p('/orders', 1, '/'), p('/help', 1, '/'), p('/settings', 1, '/', { finalPath: '/login' }), p('/gone', 1, '/', { status: 404 }),
+        p('/orders/12', 2, '/orders'), p('/orders/13', 2, '/orders'), p('/orders/12/items/5f3a9c0e1b2d4a6f', 3, '/orders/12')];
+    const ideas = taskIdeas(pages, [{ name: 'x', from: '/help', goal: 'g', done: 'd', notDone: 'n', optimal: 1 }], /^\/login/);
+    // Deepest first; /orders/13 is the same kind as /orders/12; /help is a task's start; /settings ends on sign-in; /gone failed.
+    assert.deepEqual(ideas.map((i) => [i.kind, i.path.join(' > '), i.optimal]), [
+        ['/orders/:id/items/:id', '/ > /orders > /orders/12 > /orders/12/items/5f3a9c0e1b2d4a6f', 3], ['/orders/:id', '/ > /orders > /orders/12', 2], ['/orders', '/ > /orders', 1]]);
+    assert.equal(taskIdeas(pages, [], /^\/login/, 2).length, 2);
 });
 
 test('open: a page load that fails once is tried again', async () => {

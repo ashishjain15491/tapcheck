@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Usability tasks suggested by the crawl.** Each crawl writes `task-ideas.json`: a page of each kind it reached by
+  clicking, with where to start and the fewest clicks to it, measured rather than guessed. A side with no tasks says
+  how many there are, and the setup and run skills draft tasks from them for you to agree to before any is written.
 - **Choice of judge model.** `jev.model` (or `JEV_MODEL` for one run) names the TypeSafe model that answers every Jev
   question but the box ones, which stay on `jev-preview`; left out, TypeSafe's default answers as before. The run note
   names the model that answered, the memo and approved answers are kept per model, and a failed request names the

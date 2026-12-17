@@ -82,7 +82,8 @@ Read the routes file, the navigation template and the seed data. You need:
   user set to dark if dark mode matters.
 - **Screens**: the 3 to 8 pages that matter most on each side, each with a `purpose` that says what that page shows
   (open it and check: a wrong purpose makes Jev fail a page that is fine). Two names for one page are one screen.
-- **Tasks**: 1 to 3 things a first-time user comes to do, reachable by clicking alone.
+- **Tasks**: 1 to 3 things a first-time user comes to do, reachable by clicking alone. When you can't tell which
+  from the code, leave `tasks` out for now: the first run's crawl suggests some (step 5).
 - **Devices**: ask which of desktop, tablet and phone the app is built for when the project doesn't say (a desktop-only
   admin, a phone-first app, a mobile site served by a native app). Leave the others out with `devices`, so their
   layouts aren't reported; the default is all three.
@@ -244,6 +245,14 @@ and is there only when the file has `gates` or `routes`. The app's own log lines
 - A run that ends with a `Report: …/report.html` line completed, whatever its exit code (1 means it has failing
   findings). That is success for setup. Read `findings.json` in that folder for the summary; each entry has
   `suite`, `side`, `where`, `check`, `status` (`fail`, `warn`, `info`, `pass`), `detail` and `evidence` paths.
+
+**Tasks from the crawl.** Each side's run folder has `task-ideas.json`: one page of each kind the crawl reached by
+clicking, deepest first, with `from` (the page it started at), `path` (the pages clicked through) and `optimal` (the
+fewest clicks, measured). For a side with no tasks, pick the ideas a first-time user would come for (an order's page,
+not a settings tab) and word each as a task, following `references/QUESTIONS.md`: a `goal` in the user's words that
+doesn't name the page or its link, a `done` that says what the page shows, a `notDone` for the near misses. Take `from`
+and `optimal` from the idea as they are. Leave out one that needs a form filled in or anything the safety rules never
+click. Show the user the tasks and write only the ones they agree to.
 
 Once the measured run goes through, and only if the user has a key in place, run the Jev suites once:
 `ONLY=jev JEV_BUDGET=0.5 TAPCHECK`.

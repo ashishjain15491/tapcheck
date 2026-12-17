@@ -9,7 +9,7 @@
  * pay or sign out are never offered as a choice; text is typed only into fields outside a POST form; and Jev is asked
  * about the one control about to be clicked, which is left alone unless that answer is a clear "this changes nothing".
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import type { Page, Response } from 'playwright';
 import { mainViewport, type Task } from '../config.ts';
 import { context, esc, launch, open, SessionExpired, settle, slug, type Run } from '../browser.ts';
@@ -163,7 +163,12 @@ async function attempt(r: Run, page: Page, t: Task, vh: number) {
 
 export async function run(r: Run) {
     // The check and status of a skipped part, so the report lists it under Skipped instead of counting it as clean.
-    if (!r.side.tasks.length) { r.record({ suite: S, where: `${S}-${r.side.name}`, check: 'part ran', status: 'info', detail: 'skipped: no tasks for this side' }); return; }
+    if (!r.side.tasks.length) {
+        // The crawl's task ideas, when it ran: where to start a task and the fewest clicks, for an agent to word (taskIdeas).
+        const ideas = existsSync(`${r.dir}/task-ideas.json`) ? JSON.parse(readFileSync(`${r.dir}/task-ideas.json`, 'utf8')).length : 0;
+        r.record({ suite: S, where: `${S}-${r.side.name}`, check: 'part ran', status: 'info', detail: `skipped: no tasks for this side${ideas ? `; ${ideas} task idea${ideas === 1 ? '' : 's'} from the crawl in ${r.dir}/task-ideas.json` : ''}` });
+        return;
+    }
     mkdirSync(`${r.dir}/shots`, { recursive: true });
     const vp = mainViewport(r.cfg);
     const ctx = await context(r, vp);

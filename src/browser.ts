@@ -11,7 +11,8 @@ import { expected, type Finding } from './report.ts';
 
 export type Viewport = Config['viewports'][number];
 export type Hit = { url: string; method: string; type: string; status: number; contentType: string; ms: number; bytes: number; page: string; json?: 'ok' | 'invalid'; body?: string; keys?: string[] }; // keys: a JSON body's top-level keys, from the whole body (body is its first 400 characters)
-export type Visited = { path: string; status: number; finalPath: string; ms: number; errors: string[]; links: string[] };
+export type Visited = { path: string; status: number; finalPath: string; ms: number; errors: string[]; links: string[];
+    title?: string; heading?: string; depth?: number; via?: string }; // depth: links followed from a start page; via: the page whose link led here
 /** One side's run: its config, where its evidence goes, its saved session, and what its crawl found (contract and security read it). */
 export type Run = {
     cfg: Config; side: Side; dir: string; auth?: string;

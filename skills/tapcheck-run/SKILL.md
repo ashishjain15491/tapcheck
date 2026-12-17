@@ -167,6 +167,8 @@ Keep it short and in this order:
    are under `audit` only; `ux` asks them at the other viewports.
 4. Parts skipped or not run, and why (no key, `JEV=off`, budget reached, sign-in failed, no tasks for the side), and
    any `expect:` matches (REPORT.md's "Expected" section). A part that recorded only info shows "nothing checked".
+   When usability was skipped for no tasks and its row names `task-ideas.json`, offer to draft tasks from it as
+   `tapcheck-setup` says ("Tasks from the crawl"); write them only on the user's yes.
 5. The Jev spend line the run printed (`Jev: … calls, … $0.12 of the $1 budget`), if Jev ran.
 6. The path of `report.html`, for the user to open; `REPORT.md` next to it is the same in a form that pastes into a
    pull request.

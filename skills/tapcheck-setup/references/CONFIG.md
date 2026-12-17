@@ -163,6 +163,13 @@ Two screens that land on the same address, or show the same title, heading and c
 
 All but `text` are required. See QUESTIONS.md for the wording.
 
+Each crawl writes `task-ideas.json` to the side's run folder: one page of each kind its links reached (`/orders/12` and
+`/orders/13` are one kind), deepest first and at most 8, each with `from`, the `path` of pages clicked through and
+`optimal`, the fewest clicks the crawl needed. A page that failed or ended on sign-in, and a kind a task already starts
+from, are left out. They are where to start a task and how far it is, not tasks: the goal, `done` and `notDone` are
+written from them by a person or an agent (the setup skill's "Tasks from the crawl"). A side with no tasks says how
+many ideas there are on its usability row.
+
 ## interact, audit and design
 
 ```yaml

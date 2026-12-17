@@ -7,16 +7,42 @@
  * With a `routes` command, the app's parameterless GET routes fill what the links leave of crawl.max (one this side is
  * refused, or that isn't a page, is left out quietly), and "route coverage" says how many GET routes the crawl reached; the rest are listed in
  * missed-routes.json. Two configured screens that land on one address, or show the same title, heading and controls, get
- * a "screens are distinct" warning: every suite would report that screen's findings twice.
+ * a "screens are distinct" warning: every suite would report that screen's findings twice. task-ideas.json lists a page of
+ * each kind the links reach, with the fewest clicks to it, for an agent to word usability tasks from (taskIdeas).
  */
 import { writeFileSync } from 'node:fs';
 import type { Page, Request, Response } from 'playwright';
-import { abs, context, facts, here, host, load, marked, reachHash, signedIn, site, vital, VITALS, watch, type Hit, type Run } from '../browser.ts';
+import { abs, context, facts, here, host, load, marked, reachHash, signedIn, site, vital, VITALS, watch, type Hit, type Run, type Visited } from '../browser.ts';
+import type { Task } from '../config.ts';
 import { coverage, hasParams, routes } from '../routes.ts';
 
 const SLOW_MS = 3000;
 
 /** The top-level keys of a JSON value, sorted; ['[array]'] for a list, null for anything else. */
+/** A page's kind: its path with ids put as :id, so /orders/1 and /orders/2 are one. */
+export const kind = (path: string) => path.split(/[?#]/)[0].replace(/\/(\d+|[0-9a-f-]{16,})(?=\/|$)/gi, '/:id');
+
+/**
+ * Usability task ideas: one page of each kind the crawl reached by its links, deepest first, with the clicks from its
+ * start page (`optimal`, the fewest, as the crawl went breadth-first). Left out: a page that failed or ended on sign-in, and
+ * a kind a task already starts from. An agent words the goal, done and notDone; code only says where and how far.
+ */
+export function taskIdeas(pages: Visited[], tasks: Task[], login: RegExp, max = 8) {
+    const at = new Map(pages.map((p) => [p.path, p]));
+    const taken = new Set(tasks.map((t) => kind(t.from)));
+    const ideas: { kind: string; page: string; title?: string; heading?: string; from: string; path: string[]; optimal: number }[] = [];
+    for (const p of pages.filter((p) => p.depth && p.via && p.status >= 200 && p.status < 400 && !login.test(p.finalPath)).sort((a, b) => b.depth! - a.depth!)) {
+        const k = kind(p.finalPath);
+        if (taken.has(k)) continue;
+        taken.add(k);
+        const path = [p.path];
+        for (let v = p.via; v; v = at.get(v)?.via) path.unshift(v);
+        ideas.push({ kind: k, page: p.path, title: p.title || undefined, heading: p.heading || undefined, from: path[0], path, optimal: p.depth! });
+        if (ideas.length === max) break;
+    }
+    return ideas;
+}
+
 const keysOf = (j: unknown) => (Array.isArray(j) ? ['[array]'] : j && typeof j === 'object' ? Object.keys(j).sort() : null);
 export function shape(body: string): string[] | null {
     try { return keysOf(JSON.parse(body)); } catch { return null; }
@@ -59,11 +85,11 @@ export async function run(r: Run) {
     listen(r, page, () => current);
     const errors = watch(page);
     const seeds = r.side.screens.filter((s) => s.path && host(abs(r, s.path)) === own).map((s) => s.path!);
-    const queue = (seeds.length ? seeds : ['/']).map((path) => ({ path, depth: 0, route: false }));
+    const queue: { path: string; depth: number; route: boolean; via?: string }[] = (seeds.length ? seeds : ['/']).map((path) => ({ path, depth: 0, route: false }));
     const seen = new Set(queue.map((q) => q.path));
     // The routes fill what the links leave of crawl.max: links first, so a long route list can't crowd them out.
     // A signed-out side skips the routes the list marks as needing sign-in: each would only redirect to it.
-    const fill = gets.filter((x) => !hasParams(x.path) && !seen.has(x.path) && !(signedOut && x.auth)).map((x) => ({ path: x.path, depth: 0, route: true }));
+    const fill: typeof queue = gets.filter((x) => !hasParams(x.path) && !seen.has(x.path) && !(signedOut && x.auth)).map((x) => ({ path: x.path, depth: 0, route: true }));
     let visits = 0;
     const linkStatus = new Map<string, number>();
     const shown: { path: string; url: string; looks: string }[] = []; // the configured screens opened so far
@@ -72,7 +98,7 @@ export async function run(r: Run) {
         while (visits < r.cfg.crawl.max) {
             const next = queue.shift() ?? fill.shift();
             if (!next) break;
-            const { path, depth, route } = next;
+            const { path, depth, route, via } = next;
             if (route && seen.has(path)) continue; // a link reached it already
             if (route) seen.add(path);
             current = path;
@@ -95,9 +121,9 @@ export async function run(r: Run) {
             reachHash(r, page, path, st);
             const f = await facts(page).catch(() => null);
             const screen = depth === 0 && !route ? r.side.screens.find((s) => s.path === path) : undefined;
+            const heading = await page.evaluate(() => document.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim().slice(0, 120) ?? '').catch(() => '');
             if (screen && f) {
                 // The same screen twice: one address, or one title, main heading and list of controls (a page with no control is left alone).
-                const heading = await page.evaluate(() => document.querySelector('h1')?.textContent?.trim() ?? '').catch(() => '');
                 const now = { path, url: page.url(), looks: f.controls.length ? JSON.stringify([f.title, heading, f.controls.map((c) => c.label)]) : '' };
                 const twin = shown.find((o) => o.url === now.url || (now.looks && o.looks === now.looks));
                 if (twin) r.record({ suite: S, where: path, check: 'screens are distinct', status: 'warn', detail: `"${screen.name}" renders the same as "${r.side.screens.find((s) => s.path === twin.path)!.name}" (${twin.path}): every suite reports its findings twice; drop one from screens` });
@@ -105,7 +131,7 @@ export async function run(r: Run) {
             }
             const links = [...new Set((f?.controls ?? []).map((c) => c.href).filter((h): h is string => !!h && host(h) === own)
                 .map((h) => { const u = new URL(h); return u.pathname + u.search + (/^#!?\//.test(u.hash) ? u.hash : ''); }))]; // #/orders is a route, #section a place on the page
-            r.crawl.pages.push({ path, status: st, finalPath, ms, errors: [...errors], links });
+            r.crawl.pages.push({ path, status: st, finalPath, ms, errors: [...errors], links, title: f?.title, heading, depth, via });
             visits++;
 
             const where = path;
@@ -133,7 +159,7 @@ export async function run(r: Run) {
                     const lr = await page.request.get(abs(r, l), { maxRedirects: 3, failOnStatusCode: false }).catch(() => null);
                     linkStatus.set(l, lr?.status() ?? 0);
                 }
-                if (depth < 2 && !seen.has(l) && !/[?&](page|sort|q|search)=/.test(l)) { seen.add(l); queue.push({ path: l, depth: depth + 1, route: false }); }
+                if (depth < 2 && !seen.has(l) && !/[?&](page|sort|q|search)=/.test(l)) { seen.add(l); queue.push({ path: l, depth: depth + 1, route: false, via: path }); }
             }
         }
     } finally {
@@ -156,4 +182,5 @@ export async function run(r: Run) {
     r.crawl.done = true;
     writeFileSync(`${r.dir}/crawl.json`, JSON.stringify({ pages: r.crawl.pages, links: Object.fromEntries(linkStatus) }, null, 2));
     writeFileSync(`${r.dir}/network.json`, JSON.stringify(r.crawl.hits, null, 2));
+    writeFileSync(`${r.dir}/task-ideas.json`, JSON.stringify(taskIdeas(r.crawl.pages, r.side.tasks, r.cfg.loginPaths), null, 2));
 }
