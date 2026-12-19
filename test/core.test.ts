@@ -278,7 +278,7 @@ test('report: BASELINE makes the fails and warns an earlier run had known, and o
     assert.equal(knownFrom(`${dir}/base.json`), `Baseline ${dir}/base.json: 3 known, 1 fixed since`);
     assert.deepEqual(findings.map((f) => `${f.where} ${f.status}${f.was ? ` was ${f.was}` : ''}`),
         ['Home info was fail', 'Cart fail', 'Plants info was warn', 'Fixed pass', 'Again info was fail', 'New warn']);
-    assert.equal(findings[0].detail, 'known: in the baseline (was fail: 4 issues)');
+    assert.equal(findings[0].detail, 'known: in the baseline (now fail: 4 issues)');
     const { fails, bySuite } = write(dir, { base: 'http://localhost', started: Date.now() });
     assert.equal(fails, 1); // Cart: a warn in the baseline, a fail now
     assert.equal(bySuite[0].empty, false);

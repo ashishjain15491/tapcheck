@@ -43,7 +43,7 @@ export function baseline(base: Finding[]) {
     findings.forEach((f, i) => {
         if (f.status !== 'fail' && f.status !== 'warn') return;
         bad.add(id(f));
-        if ((had.get(id(f)) ?? 0) >= RANK[f.status]) findings[i] = { ...f, status: 'info', was: f.status, detail: `known: in the baseline (was ${f.status}${f.detail ? `: ${f.detail}` : ''})` };
+        if ((had.get(id(f)) ?? 0) >= RANK[f.status]) findings[i] = { ...f, status: 'info', was: f.status, detail: `known: in the baseline (now ${f.status}${f.detail ? `: ${f.detail}` : ''})` };
     });
     const passing = new Set(findings.filter((f) => f.status === 'pass').map(id));
     return [...had.keys()].filter((k) => !bad.has(k) && passing.has(k)).length;
