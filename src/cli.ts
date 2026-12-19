@@ -62,7 +62,7 @@ import { dirname, resolve } from 'node:path';
 import { CHANGE_KEYS, isLocal, load, SUITES, type Config } from './config.ts';
 import { build, changedParts, findingSuite, list, mark, pool, resetDue, select, snapshot, withNeeds, type Part, type State } from './parts.ts';
 import { signIn } from './auth.ts';
-import { banners, closeBrowser, countdown, launch, recordings, SessionExpired, startDelay, type Run } from './browser.ts';
+import { banners, closeBrowser, countdown, launch, PageFrozen, recordings, SessionExpired, startDelay, type Run } from './browser.ts';
 import { coverage, hits } from './coverage.ts';
 import { routes } from './routes.ts';
 import * as jev from './jev.ts';
@@ -261,7 +261,7 @@ try {
             // MARK=1: what this part found with a plain screenshot (Jev's judgments, a failed step) gets the banner on it.
             if (cfg.marks) await banners(rp, findings.slice(from).filter(mine)).catch(() => {});
             if (e instanceof jev.BudgetReached) jevOff = 'Jev budget reached';
-            if (e instanceof SessionExpired) expired = true;
+            if (e instanceof SessionExpired && !(e instanceof PageFrozen)) expired = true; // a frozen page ends only its own part
         };
         // The suites one by one, then the flows: `parallel` at a time (a serial flow alone), each with its own copy of the run.
         const together = cfg.parallel > 1 ? parts.filter((p) => p.suite === 'flow') : [];

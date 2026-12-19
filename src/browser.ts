@@ -246,6 +246,11 @@ export async function settle(page: Page) {
 }
 
 export class SessionExpired extends Error {}
+/** The page's script stopped answering: the part can't go on in it (so it stops, as on an ended session), but the
+ * session may be fine, so the side's other parts still run. */
+export class PageFrozen extends SessionExpired {}
+// Only silence counts: an evaluate that fails (the page navigating, its context replaced) came from a page that is alive.
+const answers = (page: Page, ms: number) => Promise.race([page.evaluate(() => true).catch(() => true), new Promise<boolean>((done) => setTimeout(() => done(false), ms))]);
 // LOGIN=1 only does something on a manual side; form and command sides sign in afresh on every run.
 const again = (r: Run) => ('manual' in r.side.login ? 'run again with LOGIN=1' : 'it ended during the run, or this user may not open that page');
 /** Being sent to a sign-in page on a side that signs in means the session is gone: stop rather than audit the login page. */
@@ -263,6 +268,7 @@ export async function signedIn(r: Run, page: Page, requested: string) {
     try {
         guard(r, requested, page.url());
         if (r.side.signedIn && !(await page.locator(r.side.signedIn).first().waitFor({ state: 'attached', timeout: 5000 }).then(() => true, () => false))) {
+            if (!(await answers(page, 5000))) throw new PageFrozen(`${requested} stopped responding: its script was still busy after 10 s, so the app hung (not a sign-out); this part stops, the side's others go on.`);
             throw new SessionExpired(`${requested} has no ${r.side.signedIn} on it: the ${r.side.name} session has expired (${again(r)}).`);
         }
     } catch (e) {

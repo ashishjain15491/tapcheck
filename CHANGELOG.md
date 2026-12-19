@@ -2,9 +2,14 @@
 
 ## Unreleased
 
+- **A page that hangs isn't called a sign-out.** When a signed-in page lacks the `signedIn` selector and its script
+  doesn't answer either, the part stops with "stopped responding" instead of "the session has expired (run again with
+  LOGIN=1)", and the side's other parts still run. Before, an app that hung partway through a run looked like an
+  expired session and stopped the whole side.
 - **An expired sign-in is caught at the start.** On a `login: manual` side, the saved session is tried on the
   side's first screen before the run; when it is sent to sign in or the `signedIn` selector is missing, the sign-in
-  window opens again, as on the first run, instead of the side stopping partway as "session expired".
+  window opens again, as on the first run, instead of the side stopping partway as "session expired". A token the
+  app renews during the check is saved, so the run doesn't start on a retired one.
 - **Usability tasks suggested by the crawl.** Each crawl writes `task-ideas.json`: a page of each kind it reached by
   clicking, with where to start and the fewest clicks to it, measured rather than guessed. A side with no tasks says
   how many there are, and the setup and run skills draft tasks from them for you to agree to before any is written.

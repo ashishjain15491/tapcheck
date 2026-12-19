@@ -47,12 +47,15 @@ export const off = (cfg: Config, side: Side, u: string) => {
 export async function stillIn(cfg: Config, side: Side, file: string): Promise<boolean> {
     const browser = await chromium.launch();
     try {
-        const page = await (await browser.newContext({ storageState: file })).newPage();
+        const ctx = await browser.newContext({ storageState: file });
+        const page = await ctx.newPage();
         const path = side.screens[0]?.path ?? '/';
         await page.goto(/^https?:\/\//.test(path) ? path : side.baseUrl + path, { waitUntil: 'domcontentloaded' });
         await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
         if (!off(cfg, side, page.url())) return false;
-        return !side.signedIn || await page.locator(side.signedIn).first().waitFor({ state: 'attached', timeout: 15_000 }).then(() => true, () => false);
+        if (side.signedIn && !(await page.locator(side.signedIn).first().waitFor({ state: 'attached', timeout: 15_000 }).then(() => true, () => false))) return false;
+        await ctx.storageState({ path: file }); // a token the app renewed on this visit, so the run doesn't start on a retired one
+        return true;
     } finally {
         await browser.close();
     }

@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
 import { signIn, stillIn } from '../src/auth.ts';
-import { closeBrowser, context, guard, open, SessionExpired, type Run } from '../src/browser.ts';
+import { closeBrowser, context, guard, open, PageFrozen, SessionExpired, type Run } from '../src/browser.ts';
 import { check } from '../src/config.ts';
 
 test('sign-in: a failed sign-in or an ended session names the page without its query, so a password or token sent there stays out', async () => {
@@ -40,6 +40,8 @@ test('session: signedIn catches a sign-in form shown in place, and each context 
     let n = 0;
     const server = createServer((req, res) => {
         const ok = /sid=ok/.test(req.headers.cookie ?? '');
+        // /hang: a page whose script never lets go once loaded, before it draws its account menu.
+        if (req.url === '/hang') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html lang="en"><title>t</title><body><script>addEventListener("load", () => setTimeout(() => { for (;;); }, 100))</script></body></html>');
         res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': ok ? `sid=ok${++n}; Path=/` : 'seen=1; Path=/' })
             .end(`<!doctype html><html lang="en"><title>t</title><body>${ok ? '<nav id="account">Me</nav>' : '<form><input type="password" aria-label="Password"></form>'}</body></html>`);
     });
@@ -70,6 +72,7 @@ test('session: signedIn catches a sign-in form shown in place, and each context 
     // Before a run: a saved session that still shows the account menu is kept; one that shows the form in place is not.
     state('ok0');
     assert.equal(await stillIn(cfg, cfg.sides[0], file), true);
+    assert.match(readFileSync(file, 'utf8'), /"value": "ok[1-9]/); // the token renewed on that visit is kept
     state('gone');
     assert.equal(await stillIn(cfg, cfg.sides[0], file), false);
 
@@ -77,6 +80,12 @@ test('session: signedIn catches a sign-in form shown in place, and each context 
     await assert.rejects(open(r, await ctx.newPage(), '/#orders'), (e: Error) => e instanceof SessionExpired && /#account/.test(e.message) && /LOGIN=1/.test(e.message));
     await ctx.close();
     assert.doesNotMatch(readFileSync(file, 'utf8'), /seen/); // an ended session isn't saved over the last copy
+
+    // A page that hangs isn't a sign-out: it stops the part as PageFrozen, which says so, and not as a plain SessionExpired.
+    state('ok0');
+    ctx = await context(r, cfg.viewports[0]);
+    await assert.rejects(open(r, await ctx.newPage(), '/hang'), (e: Error) => e instanceof PageFrozen && /stopped responding/.test(e.message) && !/LOGIN=1/.test(e.message));
+    await ctx.close();
 
     // A context without the session (a signed-out check) is neither checked nor saved.
     ctx = await context(r, cfg.viewports[0], false);

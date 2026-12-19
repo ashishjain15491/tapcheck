@@ -242,6 +242,8 @@ and is there only when the file has `gates` or `routes`. The app's own log lines
   redirects to sign-in for this user, so take it out of that side's screens.
 - "… has no <selector> on it: the session has expired": on a `manual` side run again with `LOGIN=1`; if the session
   is good, that screen lacks the `signedIn` selector, so pick one every signed-in screen has.
+- "… stopped responding: its script was still busy …": the app's page hung, which is a finding about the app, not
+  a sign-out; `LOGIN=1` won't help. That part stopped and the side's others ran. Tell the user which page and part.
 - A run that ends with a `Report: …/report.html` line completed, whatever its exit code (1 means it has failing
   findings). That is success for setup. Read `findings.json` in that folder for the summary; each entry has
   `suite`, `side`, `where`, `check`, `status` (`fail`, `warn`, `info`, `pass`), `detail` and `evidence` paths.

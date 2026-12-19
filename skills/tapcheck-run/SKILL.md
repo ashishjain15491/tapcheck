@@ -68,7 +68,8 @@ starts nothing. Use it when the user asks what there is, or when you are unsure 
 - A side with `login: manual` opens a browser window for the user to sign in the first time; tell them before you
   start. Before each run the saved session is tried on the side's first screen, and the window opens again when it
   has expired; `LOGIN=1` asks again regardless. The saved session is written again as each
-  part ends, so it stays good across a long run; a side that stops as "session expired" partway needs `LOGIN=1`.
+  part ends, so it stays good across a long run; a side that stops as "session expired" partway needs `LOGIN=1`. A part that stops with "stopped
+  responding" found the app's page hung: report it as the app's fault, not the session's.
 - `CONTRACT_UPDATE=1` accepts the current JSON response shapes as the new baseline. Only when the user confirms the
   API change was intended. Endpoints seen for the first time are added to the baseline on their own.
 - If `tapcheck.yml` has `app.resetWhen`, `app.reset` runs by itself when one of those files changed since the last
