@@ -127,8 +127,9 @@ sides:
 ```
 
 `login: manual` opens a browser for you to sign in once (Google, Discord and the like), and the session is kept in
-`.tapcheck/`. A single-page app that shows its sign-in form in place when the session ends also needs `signedIn`, a
-selector every signed-in page has, so an ended session stops the side instead of auditing the sign-in form.
+`.tapcheck/`; when it has expired, the next run opens the window again. A single-page app that shows its sign-in
+form in place when the session ends also needs `signedIn`, a selector every signed-in page has, so an ended session
+stops the side instead of auditing the sign-in form.
 
 ### 2. Add the Jev key (optional)
 

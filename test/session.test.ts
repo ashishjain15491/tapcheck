@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
-import { signIn } from '../src/auth.ts';
+import { signIn, stillIn } from '../src/auth.ts';
 import { closeBrowser, context, guard, open, SessionExpired, type Run } from '../src/browser.ts';
 import { check } from '../src/config.ts';
 
@@ -19,6 +19,15 @@ test('sign-in: a failed sign-in or an ended session names the page without its q
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     const cfg = check({ baseUrl: base, out: tmp, sides: { member: { login: { form: { url: '/login', fields: { email: 'a@example.test', password: 'Secret P@ss' } } } } } }, tmp);
     await assert.rejects(signIn(cfg, cfg.sides[0]), (e: Error) => e.message.includes(`left the browser on ${base}/login (`) && !/password|Secret|P%40ss/.test(e.message));
+
+    // A saved manual session that gets sent to the sign-in page has expired.
+    const manual = check({ baseUrl: base, out: tmp, sides: { member: { login: 'manual' } } }, tmp);
+    writeFileSync(`${tmp}/auth-member.json`, JSON.stringify({ cookies: [], origins: [] }));
+    const redirect = createServer((_req, res) => res.writeHead(302, { location: `${base}/login` }).end());
+    await new Promise<void>((done) => redirect.listen(0, '127.0.0.1', done));
+    after(() => redirect.close());
+    const there = `http://127.0.0.1:${(redirect.address() as AddressInfo).port}`;
+    assert.equal(await stillIn(manual, { ...manual.sides[0], baseUrl: there }, `${tmp}/auth-member.json`), false);
 
     const r = { cfg, side: cfg.sides[0] } as Run;
     assert.throws(() => guard(r, '/orders', `${base}/login?token=abc123`), (e: Error) => e instanceof SessionExpired && e.message.includes(`${base}/login:`) && !e.message.includes('abc123'));
@@ -58,7 +67,12 @@ test('session: signedIn catches a sign-in form shown in place, and each context 
     await ctx.close();
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).origins, [{ origin: base, localStorage: [{ name: 'sb-app-auth-token', value: 't1' }, { name: 'filters', value: 'etfs=on' }] }]);
 
+    // Before a run: a saved session that still shows the account menu is kept; one that shows the form in place is not.
+    state('ok0');
+    assert.equal(await stillIn(cfg, cfg.sides[0], file), true);
     state('gone');
+    assert.equal(await stillIn(cfg, cfg.sides[0], file), false);
+
     ctx = await context(r, cfg.viewports[0]);
     await assert.rejects(open(r, await ctx.newPage(), '/#orders'), (e: Error) => e instanceof SessionExpired && /#account/.test(e.message) && /LOGIN=1/.test(e.message));
     await ctx.close();

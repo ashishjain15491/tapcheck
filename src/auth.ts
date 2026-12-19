@@ -1,7 +1,8 @@
 /*
  * Signing in, per side, saved as a Playwright storageState under the out folder (git-ignored) that every suite reuses:
  *   none     no session (a public site)
- *   manual   a visible browser on the sign-in page; a person signs in (and passes 2FA); kept until LOGIN=1 or it expires
+ *   manual   a visible browser on the sign-in page; a person signs in (and passes 2FA); kept until LOGIN=1 or it expires,
+ *            which is checked before each run (the window opens again then)
  *   form     fills the named fields, submits, and fills a TOTP code if the app asks for one; every run
  *   command  any program that prints a storageState JSON (for apps whose sign-in is easier to script in their own stack)
  */
@@ -41,6 +42,22 @@ export const off = (cfg: Config, side: Side, u: string) => {
     return url.origin === new URL(side.baseUrl).origin && !cfg.loginPaths.test(url.pathname);
 };
 
+/** A saved session still works: the side's first screen opens on the app, not a sign-in page, and shows `signedIn`.
+ * ponytail: one screen at the start; a session that shows the page but whose API calls are refused still passes. */
+export async function stillIn(cfg: Config, side: Side, file: string): Promise<boolean> {
+    const browser = await chromium.launch();
+    try {
+        const page = await (await browser.newContext({ storageState: file })).newPage();
+        const path = side.screens[0]?.path ?? '/';
+        await page.goto(/^https?:\/\//.test(path) ? path : side.baseUrl + path, { waitUntil: 'domcontentloaded' });
+        await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
+        if (!off(cfg, side, page.url())) return false;
+        return !side.signedIn || await page.locator(side.signedIn).first().waitFor({ state: 'attached', timeout: 15_000 }).then(() => true, () => false);
+    } finally {
+        await browser.close();
+    }
+}
+
 /** The side's saved session file, signing in first when needed; undefined for a side that doesn't sign in. */
 export async function signIn(cfg: Config, side: Side): Promise<string | undefined> {
     const l = side.login;
@@ -59,7 +76,10 @@ export async function signIn(cfg: Config, side: Side): Promise<string | undefine
     }
 
     if ('manual' in l) {
-        if (existsSync(file) && process.env.LOGIN !== '1') return file;
+        if (existsSync(file) && process.env.LOGIN !== '1') {
+            if (await stillIn(cfg, side, file)) return file;
+            console.log(`The saved ${side.name} session has expired.`);
+        }
         const browser = await chromium.launch({ headless: false });
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
         const page = await ctx.newPage();

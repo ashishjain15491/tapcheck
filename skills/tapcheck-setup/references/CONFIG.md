@@ -108,7 +108,7 @@ marks: false                        # true: marked screenshots (MARK=1 for one r
 
 ```yaml
 login: none                         # the default
-login: manual                       # a visible browser opens /login; a person signs in once (2FA included). Kept until it expires or LOGIN=1
+login: manual                       # a visible browser opens /login; a person signs in once (2FA included). Kept until it expires (tried on the side's first screen before each run) or LOGIN=1
 login: { manual: /admin/sign-in }   # the same, on another page
 login:
   form:
