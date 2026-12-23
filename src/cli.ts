@@ -62,7 +62,7 @@ import { dirname, resolve } from 'node:path';
 import { CHANGE_KEYS, isLocal, load, SUITES, type Config } from './config.ts';
 import { build, changedParts, findingSuite, list, mark, pool, resetDue, select, snapshot, withNeeds, type Part, type State } from './parts.ts';
 import { signIn } from './auth.ts';
-import { banners, closeBrowser, countdown, launch, PageFrozen, recordings, SessionExpired, startDelay, type Run } from './browser.ts';
+import { banners, closeBrowser, countdown, launch, PageFrozen, PartTimeout, recordings, SessionExpired, startDelay, within, type Run } from './browser.ts';
 import { coverage, hits } from './coverage.ts';
 import { routes } from './routes.ts';
 import * as jev from './jev.ts';
@@ -175,7 +175,9 @@ async function runPart(p: Part, rec: Run['record'], fn: () => Promise<void>, tog
     process.stdout.write(`  ${label(p)}…${flow ? '\n' : ' '}`);
     ran.push(p);
     try {
-        await fn();
+        // Each suite gets a limit (the code part has its gates' timeouts, a flow its own), so an app page that hangs inside
+        // a call with no limit of its own (page.evaluate) stops that suite instead of the whole run.
+        await (p.side && !flow ? within(fn(), cfg.partTimeout * 1000, `ran over partTimeout (${cfg.partTimeout} s): most likely the app's page stopped responding; the side's other parts go on`) : fn());
         console.log(`${end}done in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     } catch (e) {
         const msg = (e as Error).message;
@@ -250,7 +252,7 @@ try {
             // A failed flow runs once more, its screenshots under rerun/ so the first run's stay: passing then makes the
             // first run's failures flaky warnings; failing again, the second run's findings stand.
             const failed = (at: number) => findings.slice(at).some((f) => mine(f) && f.status === 'fail');
-            if (flow?.rerun && failed(from) && !(e instanceof SessionExpired) && !(e instanceof jev.BudgetReached)) {
+            if (flow?.rerun && failed(from) && !(e instanceof SessionExpired) && !(e instanceof PartTimeout) && !(e instanceof jev.BudgetReached)) {
                 const first = findings.filter((f, i) => i >= from && mine(f));
                 for (let i = findings.length - 1; i >= from; i--) if (mine(findings[i])) findings.splice(i, 1);
                 const again = findings.length;

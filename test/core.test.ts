@@ -7,7 +7,7 @@ import { check, expand, isLocal } from '../src/config.ts';
 import { off, totp } from '../src/auth.ts';
 import { UNSAFE } from '../src/suites/usability.ts';
 import { expected } from '../src/report.ts';
-import { guard, SessionExpired, site, type Hit, type Run } from '../src/browser.ts';
+import { guard, PartTimeout, SessionExpired, site, within, type Hit, type Run } from '../src/browser.ts';
 import * as contract from '../src/suites/contract.ts';
 import { endpoint, shape } from '../src/suites/contract.ts';
 import { leaksIn } from '../src/suites/security.ts';
@@ -76,6 +76,9 @@ test('config: errors name the field', () => {
     assert.equal(check({ baseUrl: 'http://x', parallel: 4 }).parallel, 4);
     assert.throws(() => check({ baseUrl: 'http://x', parallel: 0 }), /parallel must be a whole number from 1 to 32/);
     assert.throws(() => check({ baseUrl: 'http://x', parallel: 2.5 }), /parallel must be a whole number/);
+    assert.equal(check({ baseUrl: 'http://x' }).partTimeout, 1200);
+    assert.equal(check({ baseUrl: 'http://x', partTimeout: 90 }).partTimeout, 90);
+    assert.throws(() => check({ baseUrl: 'http://x', partTimeout: 0 }), /partTimeout must be a positive number of seconds/);
     assert.throws(() => check({ baseUrl: 'http://x', changes: { ux: 'src/**' } }), /changes\.ux must be a list of globs/);
     assert.throws(() => check({ baseUrl: 'http://x', changes: { '*': ['src/**', ''] } }), /changes\.\*\[1\] must be a non-empty string/);
     assert.deepEqual(check({ baseUrl: 'http://x', changes: { '*': ['src/**'], a11y: ['**/*.css'] } }).changes, { '*': ['src/**'], a11y: ['**/*.css'] });
@@ -291,4 +294,10 @@ test('report: BASELINE makes the fails and warns an earlier run had known, and o
     assert.equal(findings[0].status, 'info');
     assert.match(knownFrom(`${dir}/missing.json`)!, /^No baseline read from .*missing\.json \(ENOENT.*\): every finding counts$/);
     assert.equal(next.length, 6);
+});
+
+test('within: work that finishes in time is returned; work that hangs gives a PartTimeout with the message', async () => {
+    assert.equal(await within(Promise.resolve(7), 1000, 'too slow'), 7);
+    await assert.rejects(within(new Promise(() => {}), 50, 'ran over partTimeout'), (e: Error) => e instanceof PartTimeout && e.message === 'ran over partTimeout');
+    await assert.rejects(within(Promise.reject(new Error('own')), 1000, 'too slow'), /own/); // the work's own error, not the limit's
 });

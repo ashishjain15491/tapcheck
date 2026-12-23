@@ -249,6 +249,14 @@ export class SessionExpired extends Error {}
 /** The page's script stopped answering: the part can't go on in it (so it stops, as on an ended session), but the
  * session may be fine, so the side's other parts still run. */
 export class PageFrozen extends SessionExpired {}
+/** A part that ran over `partTimeout`: most likely the app's page stopped responding inside a call that has no limit. */
+export class PartTimeout extends Error {}
+/** `work`, or a PartTimeout after `ms`; the work isn't stopped, only no longer waited for. */
+export function within<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const out = new Promise<never>((_, no) => { timer = setTimeout(() => no(new PartTimeout(message)), ms); });
+    return Promise.race([work, out]).finally(() => clearTimeout(timer));
+}
 // Only silence counts: an evaluate that fails (the page navigating, its context replaced) came from a page that is alive.
 const answers = (page: Page, ms: number) => Promise.race([page.evaluate(() => true).catch(() => true), new Promise<boolean>((done) => setTimeout(() => done(false), ms))]);
 // LOGIN=1 only does something on a manual side; form and command sides sign in afresh on every run.

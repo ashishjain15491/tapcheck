@@ -286,6 +286,10 @@
             "description": "How many flows of a side run at once (PARALLEL=<n> overrides it). A flow with serial: true runs alone; the suites run one by one either way. The app must handle that many users at once.",
             "type": "integer", "minimum": 1, "maximum": 32, "default": 1
         },
+        "partTimeout": {
+            "description": "Seconds a suite (crawl, a11y, interact…) may run before it stops as a failing finding, so an app page that hangs can't stall the run; the side's other parts still run. Gates and flows keep their own timeouts.",
+            "type": "number", "exclusiveMinimum": 0, "default": 1200
+        },
         "flows": {
             "description": "Globs of flow files (TypeScript or JavaScript); each file is its own part, flow-<name>. Flows may change data.",
             "oneOf": [{ "$ref": "#/definitions/text" }, { "type": "array", "items": { "$ref": "#/definitions/text" } }],

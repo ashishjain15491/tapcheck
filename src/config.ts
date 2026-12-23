@@ -65,6 +65,7 @@ export type Config = {
     coverage: { file: string; reasons: { match: RegExp; why: string }[] };
     flows: string[]; // globs of flow files (src/flow.ts)
     parallel: number; // how many flows of a side run at once (PARALLEL overrides it); 1 runs them one by one
+    partTimeout: number; // seconds a suite may run before it stops as a failure (a hung page can't stall the run)
     mail: { mailpit?: string }; // Mailpit's web address, for t.mail in flows
     browser: { args: string[] }; // extra command-line switches for the run's Chromium
     marks: boolean; // marked screenshots (MARK=1 or MARK=0 overrides it): the banner, boxes and notes drawn on a fail's or warning's evidence
@@ -359,6 +360,8 @@ export function check(raw: any, root = process.cwd()): Config {
 
     const parallel = process.env.PARALLEL !== undefined && process.env.PARALLEL !== '' ? Number(process.env.PARALLEL) : raw.parallel ?? 1;
     if (!Number.isInteger(parallel) || parallel < 1 || parallel > 32) fail(process.env.PARALLEL ? 'PARALLEL (environment)' : 'parallel', 'must be a whole number from 1 to 32');
+    const partTimeout = raw.partTimeout ?? 1200;
+    if (typeof partTimeout !== 'number' || partTimeout <= 0) fail('partTimeout', 'must be a positive number of seconds');
     const flows = raw.flows === undefined ? [] : Array.isArray(raw.flows) ? raw.flows : [raw.flows];
     flows.forEach((g: unknown, i: number) => str(g, Array.isArray(raw.flows) ? `flows[${i}]` : 'flows'));
     if (raw.mail !== undefined && (!raw.mail || typeof raw.mail !== 'object')) fail('mail', 'must be {mailpit: <the address of Mailpit\'s web page>}');
@@ -370,7 +373,7 @@ export function check(raw: any, root = process.cwd()): Config {
     if (raw.marks !== undefined && typeof raw.marks !== 'boolean') fail('marks', 'must be true or false');
     const marks = ['0', '1'].includes(process.env.MARK ?? '') ? process.env.MARK === '1' : raw.marks === true;
 
-    return { root, baseUrl, app, sides, changes, marks, browser: { args }, gates: gates(raw.gates), routes: str(raw.routes, 'routes', true), stub: stub(raw.stub, root), coverage: coverage(raw.coverage), flows, parallel,
+    return { root, baseUrl, app, sides, changes, marks, browser: { args }, gates: gates(raw.gates), routes: str(raw.routes, 'routes', true), stub: stub(raw.stub, root), coverage: coverage(raw.coverage), flows, parallel, partTimeout,
         mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers, ...(model ? { model: model.trim() } : {}) },
         i18n: { keys: str(raw.i18n?.keys, 'i18n.keys', true) }, loginPaths: regex(raw.loginPaths, 'loginPaths', '/(login|sign-?in|two-factor|2fa)(/|$)'),
         crawl: { max, skip: regex(c.skip, 'crawl.skip', DEFAULT_SKIP) }, interact: { max: interactMax, submit: it.submit === true },

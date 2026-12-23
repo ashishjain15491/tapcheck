@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **No run stalls on a page that hangs.** `partTimeout` (seconds, default 1200) limits each suite: one that runs
+  over, most often because the app's page stopped answering inside a call that has no limit of its own, stops as a
+  failing finding and the side's other parts still run. Gates and flows keep their own timeouts.
 - **A page that hangs isn't called a sign-out.** When a signed-in page lacks the `signedIn` selector and its script
   doesn't answer either, the part stops with "stopped responding" instead of "the session has expired (run again with
   LOGIN=1)", and the side's other parts still run. Before, an app that hung partway through a run looked like an

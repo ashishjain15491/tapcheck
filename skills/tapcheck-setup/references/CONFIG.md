@@ -389,6 +389,10 @@ start `flaky:`; failing again, the second run's findings stand. `rerun: false` i
 whose second run would repeat what it changed (an order placed, an email sent). A cleanup that needs a page takes a new one with
 `t.page()`, since a page it captured from the flow is closed by then.
 
+`partTimeout: 1200` (the default) is how many seconds a suite (crawl, security, a11y, interact…) may run. One that runs
+over stops as a failing `suite ran to the end` finding, most likely because the app's page stopped responding, and the side's
+other parts still run. Raise it for a large crawl on a slow app; gates and flows keep their own `timeout`.
+
 `parallel: 4` (or `PARALLEL=4` for one run) runs up to four of a side's flows at once, each in its own browser
 context, starting them in file order; the suites still run one by one. It suits flows that each make their own data,
 and the app has to handle that many users at once (a PHP built-in server needs `PHP_CLI_SERVER_WORKERS`, a queue
