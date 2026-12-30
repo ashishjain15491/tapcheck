@@ -109,6 +109,15 @@
                 "skip": { "$ref": "#/definitions/text", "description": "Regular expression (case-insensitive) of paths the audit leaves out, e.g. a canvas or an editor: /(editor|canvas)(/|$)." }
             }
         },
+        "visual": {
+            "description": "Approved screenshots, once tapcheck-approved/<platform>/ exists next to this file (APPROVE=1 makes it): each screen the audit and ux suites look at is compared with its approved shot.",
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "mask": { "description": "CSS selectors of elements covered in the comparison: live data such as prices, dates or clocks. Jev still sees them.", "type": "array", "items": { "$ref": "#/definitions/text" }, "default": [] },
+                "threshold": { "description": "The share of a screenshot's pixels that may differ and still match (0.001: one pixel in a thousand).", "type": "number", "minimum": 0, "exclusiveMaximum": 1, "default": 0.001 }
+            }
+        },
         "design": {
             "description": "The design tokens. The audit lists computed styles that are not among them as warnings; a list left out isn't checked.",
             "type": "object",
@@ -163,7 +172,8 @@
             "additionalProperties": false,
             "properties": {
                 "budget": { "description": "Most US dollars one run may spend on Jev. JEV_BUDGET overrides it.", "type": "number", "exclusiveMinimum": 0, "default": 1 },
-                "headers": { "description": "Extra headers sent with every Jev request.", "type": "object", "additionalProperties": { "$ref": "#/definitions/text" }, "default": {} }
+                "headers": { "description": "Extra headers sent with every Jev request.", "type": "object", "additionalProperties": { "$ref": "#/definitions/text" }, "default": {} },
+                "model": { "description": "The TypeSafe model that answers every Jev question but the box ones (those stay on jev-preview). Leave it out for TypeSafe's default (TYPESAFE_DEFAULT_MODEL, else jev-latest). JEV_MODEL overrides it.", "$ref": "#/definitions/text" }
             }
         },
         "i18n": {
@@ -191,7 +201,8 @@
                     "name": { "$ref": "#/definitions/text" },
                     "run": { "$ref": "#/definitions/text", "description": "Shell command, run from this file's folder." },
                     "timeout": { "description": "Seconds before the gate is stopped and fails.", "type": "number", "exclusiveMinimum": 0, "default": 600 },
-                    "warn": { "description": "true makes a non-zero exit a warning instead of a failure.", "type": "boolean", "default": false }
+                    "warn": { "description": "true makes a non-zero exit a warning instead of a failure.", "type": "boolean", "default": false },
+                    "rerun": { "description": "A failing gate runs once more; passing then makes it a flaky warning. false: no second run.", "type": "boolean", "default": true }
                 }
             },
             "default": []
@@ -274,6 +285,10 @@
         "parallel": {
             "description": "How many flows of a side run at once (PARALLEL=<n> overrides it). A flow with serial: true runs alone; the suites run one by one either way. The app must handle that many users at once.",
             "type": "integer", "minimum": 1, "maximum": 32, "default": 1
+        },
+        "partTimeout": {
+            "description": "Seconds a suite (crawl, a11y, interact…) may run before it stops as a failing finding, so an app page that hangs can't stall the run; the side's other parts still run. Gates and flows keep their own timeouts.",
+            "type": "number", "exclusiveMinimum": 0, "default": 1200
         },
         "flows": {
             "description": "Globs of flow files (TypeScript or JavaScript); each file is its own part, flow-<name>. Flows may change data.",

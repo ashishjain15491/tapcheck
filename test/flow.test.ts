@@ -246,3 +246,28 @@ test('flows: a form POST that says _method is reached as that method', () => {
     assert.equal(routedMethod(q('GET', '_method=DELETE')), 'GET');
     assert.equal(routedMethod(q('POST', '', {}, 'http://a.test/x?_method=PATCH')), 'PATCH');
 });
+
+test('flows: steps in plain English are checked against the steps that ran', async () => {
+    const dir = mkdtempSync(`${tmpdir()}/tapcheck-flow-steps-`);
+    const flow = (file: string, steps: string[], body: string) => writeFileSync(`${dir}/${file}`, `export default { name: '${file.split('.')[0]}', steps: ${JSON.stringify(steps)}, run: async (t) => { ${body} } };\n`);
+    const lines = ['Open the shop', 'Add a fern to the cart', 'The cart total is €12.50'];
+    const ok = (n: number) => `await t.step(${JSON.stringify(lines[n])}, async () => {});`;
+    flow('all.flow.js', lines, ok(0) + ok(1) + ok(2));
+    flow('short.flow.js', lines, `${ok(0)} if (!await t.step(${JSON.stringify(lines[1])}, async () => { throw new Error('no fern'); })) return;`);
+    flow('missing.flow.js', lines, ok(0) + ok(2));
+    flow('order.flow.js', lines, ok(1) + ok(0) + ok(2));
+    const cfg = check({ baseUrl: 'http://127.0.0.1:1', flows: ['*.flow.js'] }, dir);
+    const seen = new Map<string, string[]>();
+    for (const f of await loadFlows(cfg)) {
+        const out: string[] = [];
+        await runFlow(f, { cfg, side: cfg.sides[0], dir, record: (x: Finding) => out.push(`${x.status} ${x.check}${x.status === 'pass' ? '' : `: ${x.detail}`}`), crawl: { pages: [], hits: [], done: false } } as unknown as Run);
+        seen.set(f.name, out);
+    }
+    assert.deepEqual(seen.get('all'), lines.map((l) => `pass ${l}`));
+    assert.deepEqual(seen.get('short')!.slice(2), ['info The cart total is €12.50: not reached: an earlier step failed or the flow stopped']);
+    assert.deepEqual(seen.get('missing')!.slice(2), ['fail Add a fern to the cart: never run: the flow has no t.step named with this line of `steps`']);
+    assert.deepEqual(seen.get('order')!.slice(3), ['fail steps in order: ran before the line above them in `steps`: "Add a fern to the cart"']);
+
+    writeFileSync(`${dir}/bad.mjs`, "export default { name: 'Bad', steps: ['a', 'a'], run: async () => {} };");
+    await assert.rejects(loadFlows(check({ baseUrl: 'http://127.0.0.1:1', flows: 'bad.mjs' }, dir)), /bad\.mjs: steps must be a list of different lines of text/);
+});

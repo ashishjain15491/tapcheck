@@ -1,5 +1,48 @@
 # Changelog
 
+## Unreleased
+
+- **No run stalls on a page that hangs.** `partTimeout` (seconds, default 1200) limits each suite: one that runs
+  over, most often because the app's page stopped answering inside a call that has no limit of its own, stops as a
+  failing finding and the side's other parts still run. Gates and flows keep their own timeouts.
+- **A page that hangs isn't called a sign-out.** When a signed-in page lacks the `signedIn` selector and its script
+  doesn't answer either, the part stops with "stopped responding" instead of "the session has expired (run again with
+  LOGIN=1)", and the side's other parts still run. Before, an app that hung partway through a run looked like an
+  expired session and stopped the whole side.
+- **An expired sign-in is caught at the start.** On a `login: manual` side, the saved session is tried on the
+  side's first screen before the run; when it is sent to sign in or the `signedIn` selector is missing, the sign-in
+  window opens again, as on the first run, instead of the side stopping partway as "session expired". A token the
+  app renews during the check is saved, so the run doesn't start on a retired one.
+- **Usability tasks suggested by the crawl.** Each crawl writes `task-ideas.json`: a page of each kind it reached by
+  clicking, with where to start and the fewest clicks to it, measured rather than guessed. A side with no tasks says
+  how many there are, and the setup and run skills draft tasks from them for you to agree to before any is written.
+- **Choice of judge model.** `jev.model` (or `JEV_MODEL` for one run) names the TypeSafe model that answers every Jev
+  question but the box ones, which stay on `jev-preview`; left out, TypeSafe's default answers as before. The run note
+  names the model that answered, the memo and approved answers are kept per model, and a failed request names the
+  model, so a misspelt one is plain.
+- **Fail only on what's new.** `BASELINE=<findings.json or run folder>` (the Action's `baseline` input) compares the
+  run with an earlier one, main's say: a fail or warning the baseline already had, as bad or worse, becomes a known
+  info row and doesn't fail the run, so CI on a long first report can stay on. A new finding, or a warning that is now
+  a fail, still fails. Known findings keep their own status in findings.json, so each run can be the next baseline;
+  the README has a recipe that keeps main's in the Actions cache.
+- **A flaky check is told from a broken one.** A gate or flow that fails runs once more: passing the second time
+  makes it a warning starting `flaky:` with the first failure, instead of a fail. A flow's second run keeps its
+  screenshots under `<side>/rerun/`. `rerun: false` on a gate or in a flow's export keeps it to one run, for a slow
+  gate or a flow whose second run would repeat what it changed. A gate that timed out isn't run again.
+- **Flows in plain English.** A flow can export `steps`, its journey as lines of plain English; each line names one
+  `t.step`, and tapcheck fails a line no step ran ("never run", or info "not reached" after a failed step) and steps
+  run out of order. The new `tapcheck-flows` skill writes a flow from lines you give it and runs it until it passes;
+  `tapcheck-fix` rewrites a step from its line when the app changed on purpose, and keeps it only on your yes.
+- **Screenshots compared with the approved ones.** `APPROVE=1` saves each screen's screenshots (the audit's desktop
+  look, ux's per viewport) under `tapcheck-approved/<platform>/`, with Jev's answers about them. Later runs compare
+  each screen, with `visual.mask` covering live data: "looks as approved" passes, or warns with an image of the
+  approved shot, this one and the changed pixels in red. A screen that matches exactly gets Jev's approved answers
+  back instead of a new call. The pixel diff runs in the browser: no new dependency.
+- **Core Web Vitals.** The crawl reports each page's LCP (under 2.5 s) and CLS (under 0.1), and `interact` the
+  slowest click on each screen (INP, under 200 ms), with web.dev's thresholds: needs improvement or poor is a warning,
+  like a slow page. Measured with the browser's own PerformanceObserver in tapcheck's browser, so they are lab
+  numbers: LCP and CLS until the page's requests settle, INP from the clicks tapcheck makes.
+
 ## 0.1.7 (2026-12-14)
 
 Safer on an app other people write to: the fixes from a security audit. Never-click now reads every name a control

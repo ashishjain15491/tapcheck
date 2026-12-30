@@ -38,6 +38,7 @@ starts nothing. Use it when the user asks what there is, or when you are unsure 
 | no AI judgment, free, fast | `JEV=off TAPCHECK` (or `ONLY=measured`) |
 | only the linters and audits | `ONLY=code TAPCHECK` (starts no app and no browser) |
 | "verify this release", "check what PR 42 claims", "QA the deploy" | the `tapcheck-verify` skill (it writes a flow per release item, then `MARK=1 ONLY=verify TAPCHECK`) |
+| "write a test that…", "add a flow for this journey", steps in plain English | the `tapcheck-flows` skill (it writes the flow with the user's lines as its `steps`, then `ONLY=flow-<name> TAPCHECK`) |
 | screenshots that show where the problem is | add `MARK=1` to any of the above |
 | only some devices: "just desktop", "skip the phone layout" | add `DEVICES=desktop` (or `desktop,tablet`; `devices` in `tapcheck.yml` for good) |
 | what would run | add `LIST=1` to any of the above |
@@ -65,8 +66,10 @@ starts nothing. Use it when the user asks what there is, or when you are unsure 
   they are included; `SKIP=flow` leaves them out, `RESET=1` runs `app.reset` first to start from clean data. Use
   `RESET=1` only when the user asks or has agreed: it wipes the test database.
 - A side with `login: manual` opens a browser window for the user to sign in the first time; tell them before you
-  start. `LOGIN=1` makes it ask again when the saved session has expired. The saved session is written again as each
-  part ends, so it stays good across a long run; a side that stops as "session expired" partway needs `LOGIN=1`.
+  start. Before each run the saved session is tried on the side's first screen, and the window opens again when it
+  has expired; `LOGIN=1` asks again regardless. The saved session is written again as each
+  part ends, so it stays good across a long run; a side that stops as "session expired" partway needs `LOGIN=1`. A part that stops with "stopped
+  responding" found the app's page hung: report it as the app's fault, not the session's.
 - `CONTRACT_UPDATE=1` accepts the current JSON response shapes as the new baseline. Only when the user confirms the
   API change was intended. Endpoints seen for the first time are added to the baseline on their own.
 - If `tapcheck.yml` has `app.resetWhen`, `app.reset` runs by itself when one of those files changed since the last
@@ -98,7 +101,10 @@ can go over the budget by one request's cost.
 
 Run the command in the foreground and give it time: a full run takes minutes (allow 10; more with many screens).
 The app's own log lines are mixed into the output; tapcheck's summary table and the list of parts are at the end.
-Exit code 0 means no failing finding, 1 at least one, 2 that the run could not start.
+Exit code 0 means no failing finding, 1 at least one, 2 that the run could not start. With `BASELINE` set, a finding
+the baseline already had reads `known: …` and doesn't count: report the new ones first, then how many were known.
+A warning that starts `flaky:` is a gate or flow that failed, then passed when run again: report it as flaky, with
+the first failure, not as passing.
 
 - Ends with a `Report: <dir>/report.html` line: the run completed. Go to step 3.
 - Stops with `tapcheck: tapcheck.yml: <field> …`, "environment variable … is not set", "The app isn't answering" or
@@ -127,6 +133,11 @@ site with its host, `GET api.example.com/orders`), and `code.json` (the gates' o
 After a `RECORD=1` run, `report.html` and `REPORT.md` end with a Recordings list: per side and part, the videos
 (`<side>/videos/*.webm`) and the trace with its command, `npx playwright show-trace <file>`. Give the user that
 command for the failing part; the trace viewer opens a window, so don't run it yourself unless asked.
+
+A "looks as approved" warning means a screen changed since its approved screenshot: show the user its evidence image
+(approved, now, and the changed pixels in red) and ask whether the change is intended. Only on their yes, run again
+with `APPROVE=1`, which approves every screen that run looks at, and tell them to review the changed files under
+`tapcheck-approved/` before committing.
 
 ### Coverage across runs
 
@@ -158,6 +169,8 @@ Keep it short and in this order:
    are under `audit` only; `ux` asks them at the other viewports.
 4. Parts skipped or not run, and why (no key, `JEV=off`, budget reached, sign-in failed, no tasks for the side), and
    any `expect:` matches (REPORT.md's "Expected" section). A part that recorded only info shows "nothing checked".
+   When usability was skipped for no tasks and its row names `task-ideas.json`, offer to draft tasks from it as
+   `tapcheck-setup` says ("Tasks from the crawl"); write them only on the user's yes.
 5. The Jev spend line the run printed (`Jev: … calls, … $0.12 of the $1 budget`), if Jev ran.
 6. The path of `report.html`, for the user to open; `REPORT.md` next to it is the same in a form that pastes into a
    pull request.

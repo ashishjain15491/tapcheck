@@ -19,11 +19,11 @@ describes the app; one run writes one report.
 
 | Suite | Judged by | What it reports |
 |---|---|---|
-| `crawl` | code | 4xx/5xx and slow pages, console errors, broken images and links, unlabelled fields |
+| `crawl` | code | 4xx/5xx and slow pages, LCP and CLS (Core Web Vitals), console errors, broken images and links, unlabelled fields |
 | `contract` | code | failing or slow API calls (to the app's host and its subdomains, `api.<domain>` too), unparsable JSON, responses that changed shape |
 | `security` | code | missing headers, weak cookie flags, pages open when signed out (with `signedIn`, pages that still show it), CSRF, leaked secrets, new-tab links without `noopener` |
 | `a11y` | code | axe-core WCAG 2.2 A/AA violations, keyboard focus, page language |
-| `interact` | code | clicks every safe control: errors, controls that do nothing, broken dialogs and tables |
+| `interact` | code | clicks every safe control: errors, controls that do nothing, broken dialogs and tables, slow responses (INP) |
 | `audit` | code and Jev | the UI on desktop, dark mode, tablet and phone, and each menu and dialog it opens; inconsistent components and design tokens |
 | `code` | code | your own linters and checks (`gates:`) |
 | `flow-<name>` | code | your own journeys (`flows:`), one finding per step |
@@ -38,10 +38,16 @@ skipped and everything else runs.
 Everything runs on desktop, tablet and phone sizes by default. An app built for fewer sets `devices: [desktop]` (or
 `[desktop, tablet]`, `[mobile]`), and the sizes it isn't built for are left out of every suite.
 
+`APPROVE=1` saves each screen's screenshots as approved (commit `tapcheck-approved/`). Later runs compare with them,
+mask live data you list in `visual.mask`, warn with a diff image when a screen changed, and reuse Jev's answers for
+screens that didn't, so a repeat run costs less.
+
 `MARK=1` puts a marked screenshot first in each failing or warning finding: a banner saying the check, and a numbered
 box and a note on each element at fault. A Jev finding says its question and the answer in words, and a failing visual
 check is boxed where Jev places it, marks or not. To check a release or a pull request item by item, the `tapcheck-verify` skill
-writes a flow per item, and the report opens with "Release verification": what passed, failed or wasn't tested.
+writes a flow per item, and the report opens with "Release verification": what passed, failed or wasn't tested. To
+turn a journey you describe in plain English into a flow, the `tapcheck-flows` skill writes it with your lines as
+its `steps`: each line is one step in the report, and a step the app outgrew is rewritten from its line.
 
 ## Install
 
@@ -121,8 +127,9 @@ sides:
 ```
 
 `login: manual` opens a browser for you to sign in once (Google, Discord and the like), and the session is kept in
-`.tapcheck/`. A single-page app that shows its sign-in form in place when the session ends also needs `signedIn`, a
-selector every signed-in page has, so an ended session stops the side instead of auditing the sign-in form.
+`.tapcheck/`; when it has expired, the next run opens the window again. A single-page app that shows its sign-in
+form in place when the session ends also needs `signedIn`, a selector every signed-in page has, so an ended session
+stops the side instead of auditing the sign-in form.
 
 ### 2. Add the Jev key (optional)
 
@@ -149,6 +156,7 @@ rerun until each check passes, or *"Verify this release"* with the release note 
 npx tapcheck                         # everything
 ONLY=a11y,security npx tapcheck      # some parts
 CHANGED=origin/main npx tapcheck     # only what this branch changed
+BASELINE=main-run npx tapcheck       # fail only on what main's run folder didn't already have
 ```
 
 **GitHub Action:** the job has to install what `app.start` needs first. It adds the report to the job summary,
@@ -165,6 +173,24 @@ uploads the run folder and fails the step when a check fails; inputs are in [act
     TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}   # optional
     TAPCHECK_EMAIL: ${{ secrets.TAPCHECK_EMAIL }}       # whatever your tapcheck.yml asks for
     TAPCHECK_PASSWORD: ${{ secrets.TAPCHECK_PASSWORD }}
+```
+
+A first run on a real app can list a lot. With `baseline`, the step fails only on findings that are new since main's
+run; the ones main already had are listed as known. This keeps main's `findings.json` in the Actions cache, which
+pull requests can read (save it from a full run, not one with `changed:`):
+
+```yaml
+- uses: actions/cache/restore@v6
+  with: { path: tapcheck-baseline.json, key: tapcheck-baseline-${{ github.sha }}, restore-keys: tapcheck-baseline- }
+- uses: ashishjain15491/tapcheck@v0.1.7
+  id: tapcheck
+  with:
+    baseline: tapcheck-baseline.json
+- if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.tapcheck.outputs.report-dir != '' }}
+  run: cp "${{ steps.tapcheck.outputs.report-dir }}/findings.json" tapcheck-baseline.json
+- if: ${{ !cancelled() && github.ref == 'refs/heads/main' && steps.tapcheck.outputs.report-dir != '' }}
+  uses: actions/cache/save@v6
+  with: { path: tapcheck-baseline.json, key: tapcheck-baseline-${{ github.sha }} }
 ```
 
 **Docker:** the image has Node.js, Chromium and tapcheck but not your app's runtime, so start the app outside it and
@@ -187,7 +213,7 @@ Each run writes `.tapcheck/run-<time>/` (git-ignore it): `report.html` (click a 
 "plain ↔ marked" button, and a click opens a screenshot large), `REPORT.md` for a pull request (failures,
 warnings, skipped parts and the `expect:` matches), `findings.json` for tools and agents, and the screenshots and
 evidence. The exit code is 0 when no check fails, 1 when
-one does, and 2 when the run couldn't start.
+one does, and 2 when the run couldn't start; with `BASELINE`, a finding the baseline already had doesn't count.
 
 ## Jev and your data
 
@@ -202,7 +228,8 @@ holds every request as sent. Run against test data, since screenshots show whate
   button that saves through script alone can't be told apart and is clicked. Run it against test data: a filter or toggle it clicks
   stays changed if the app saves it on the server. The saved session keeps only the sign-in, so what it clicks in the
   browser isn't carried into later parts.
-- Flows are your own code and may change data; leave them out with `SKIP=flow`.
+- Flows are your own code and may change data; leave them out with `SKIP=flow`. A flow that fails runs once more
+  (to tell a flaky one from a broken one) unless its export says `rerun: false`.
 - `RESET=1` (`app.reset`) and `interact.submit: true` only run when the app is local.
 - Signed-in sessions are saved under `.tapcheck`; keep it out of git and shared artifacts.
 - A run folder holds screenshots of the signed-in app and, in `<side>/network.json`, the first 400 characters of

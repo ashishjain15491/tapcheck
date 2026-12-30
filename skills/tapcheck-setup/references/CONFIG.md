@@ -57,6 +57,10 @@ audit:
   max: 0                            # crawled pages audited on top of the screens (default 0: the screens only)
   skip: "/(editor|canvas)(/|$)"     # paths the audit leaves out (no default)
 
+visual:                             # approved screenshots, once tapcheck-approved/ exists (APPROVE=1); see below
+  mask: [".price", "time"]          # covered in the comparison: live data (Jev still sees it)
+  threshold: 0.001                  # share of pixels that may differ and still match (default 0.001)
+
 design:                             # optional design tokens; the audit warns about computed styles outside them. See below
   colors: ["#1f2937", "#ffffff"]
   fonts: [Inter]
@@ -81,6 +85,10 @@ jev:
   budget: 1                         # most USD one run may spend on Jev (default 1; checked before each request, so a run
                                     # can go over by one request); JEV_BUDGET overrides it. Reaching it exits 1.
   headers: {}                       # extra headers sent with every Jev request
+  model: jev-latest                 # the TypeSafe model for every Jev question but the box ones, which stay on jev-preview
+                                    # (default: TypeSafe's own, TYPESAFE_DEFAULT_MODEL else jev-latest); JEV_MODEL overrides
+                                    # it. The run note names the model that answered. The budget is counted at Jev's price,
+                                    # and approved answers are kept per model, so a new model is asked again.
 
 i18n:
   keys: <command>                   # prints one translation key per line; ux then flags pages showing a raw key. Only dotted keys (orders.title) count
@@ -100,7 +108,7 @@ marks: false                        # true: marked screenshots (MARK=1 for one r
 
 ```yaml
 login: none                         # the default
-login: manual                       # a visible browser opens /login; a person signs in once (2FA included). Kept until it expires or LOGIN=1
+login: manual                       # a visible browser opens /login; a person signs in once (2FA included). Kept until it expires (tried on the side's first screen before each run) or LOGIN=1
 login: { manual: /admin/sign-in }   # the same, on another page
 login:
   form:
@@ -154,6 +162,13 @@ Two screens that land on the same address, or show the same title, heading and c
 ```
 
 All but `text` are required. See QUESTIONS.md for the wording.
+
+Each crawl writes `task-ideas.json` to the side's run folder: one page of each kind its links reached (`/orders/12` and
+`/orders/13` are one kind), deepest first and at most 8, each with `from`, the `path` of pages clicked through and
+`optimal`, the fewest clicks the crawl needed. A page that failed or ended on sign-in, and a kind a task already starts
+from, are left out. They are where to start a task and how far it is, not tasks: the goal, `done` and `notDone` are
+written from them by a person or an agent (the setup skill's "Tasks from the crawl"). A side with no tasks says how
+many ideas there are on its usability row.
 
 ## interact, audit and design
 
@@ -228,6 +243,21 @@ side, the desktop `visual:` findings are `audit`'s (ux asks those questions only
 check, on the screens it is right for) and give a reason a reviewer would accept: never use it to hide a real problem,
 such as an accessibility violation, which no product convention excuses. A part that couldn't run can't be expected.
 
+## visual (approved screenshots)
+
+`APPROVE=1` saves each screen's screenshots as the approved ones: the audit's desktop look and the ux suite's look at
+each viewport, per side, under `tapcheck-approved/<platform>/` next to `tapcheck.yml` (one folder per platform:
+macOS and Linux draw fonts differently, so approve on the platform CI runs on). Commit the folder, so a pull request
+shows which screens' approvals changed. Jev's answers about them are saved there too, in `jev.json`.
+
+Once the folder exists, every run also shoots those screens with `visual.mask` covered and compares them, giving one
+"looks as approved" finding per screen and size: a pass; a warning that says how much changed, with an image of the
+approved shot, this one and the changed pixels in red; or info when a screen has no approved shot yet. A difference
+under `visual.threshold` (default 0.001 of the pixels) still matches. A screen that matches exactly gets Jev's approved
+answers back instead of a new Jev call, which is what makes repeat runs cheap. Mask what changes on its own (prices,
+dates, avatars): an unmasked one changes the screen on every run. `APPROVE=1` approves every screen that run looks
+at; review the changed images in git and keep only the ones you meant.
+
 ## gates and routes (the `code` part)
 
 ```yaml
@@ -238,6 +268,8 @@ routes: ./bin/routes-json
 ```
 
 A gate passes on exit 0; `warn: true` turns a failure into a warning; `timeout` is in seconds (default 600).
+A failing gate runs once more (not one that timed out): passing the second time makes it a warning that starts
+`flaky:` with the first failure. `rerun: false` keeps it to one run, for a gate that is slow or changes something.
 `routes` is any command printing JSON `[{"method": "GET", "path": "/orders/{id}", "auth": true}]`. `method` may be
 `"GET|HEAD"` or a list; `auth` is optional. Path parameters in any of these styles: `{id}` `{id?}` `<int:pk>` `<pk>`
 `:id` `(.:format)` `*splat`. Routes written as regular expressions aren't understood: leave them out. With routes, the
@@ -351,14 +383,21 @@ says `"type": "commonjs"`, name them `.mts` or `.mjs`); each is its own part, `f
 suites, a flow may submit forms and change data, so it belongs with `app.reset` and `RESET=1`. A flow that takes longer
 than its `timeout` (seconds in the flow's export, default 3600) fails and the run goes on: what it still does after that
 is not recorded, `t.signal` is aborted, its pages are closed, and what it handed to `t.cleanup(fn)` runs (also when it
-ends normally), so a flow that changes shared state can put it back. A cleanup that needs a page takes a new one with
+ends normally), so a flow that changes shared state can put it back. A flow that fails runs once more, after its cleanups,
+with its screenshots under `<side>/rerun/`: passing the second time turns the first run's failures into warnings that
+start `flaky:`; failing again, the second run's findings stand. `rerun: false` in its export runs it once, for a flow
+whose second run would repeat what it changed (an order placed, an email sent). A cleanup that needs a page takes a new one with
 `t.page()`, since a page it captured from the flow is closed by then.
+
+`partTimeout: 1200` (the default) is how many seconds a suite (crawl, security, a11y, interact…) may run. One that runs
+over stops as a failing `suite ran to the end` finding, most likely because the app's page stopped responding, and the side's
+other parts still run. Raise it for a large crawl on a slow app; gates and flows keep their own `timeout`.
 
 `parallel: 4` (or `PARALLEL=4` for one run) runs up to four of a side's flows at once, each in its own browser
 context, starting them in file order; the suites still run one by one. It suits flows that each make their own data,
 and the app has to handle that many users at once (a PHP built-in server needs `PHP_CLI_SERVER_WORKERS`, a queue
 more than one worker). A flow that changes what others read (shared seed data, stub rules, `t.mail.clear()`) says
-`serial: true` in its export: it waits for the running flows to end and runs alone. Step lines in the terminal then
+`serial: true` in its export: it waits for the running flows to end and runs alone. `steps: ['Open the shop', 'Add a fern to the cart']` in its export keeps the flow in plain English: each line names one `t.step`, run in that order. A line no step ran fails "never run" (or is info, "not reached", after a failed step or a stopped flow), and steps run out of order fail "steps in order". The `tapcheck-flows` skill writes such flows. Step lines in the terminal then
 start with the flow's part name. Default 1: one flow at a time, as before. Past the timeout only what a cleanup awaits itself may use `t.*`; a
 Playwright handler it adds (`page.on(…)`) needs `AsyncResource.bind` from `node:async_hooks` to count as the cleanup's. The file format and the `t` helpers (`t.goto`, `t.page`, `t.step`,
 `t.use`, `t.expect`, `t.note`, `t.mark`, `t.untested`, `t.jev`, `t.ask`, `t.reach`, `t.cleanup`, `t.stub`, `t.routeOutside`, `t.mail`) are described at the
@@ -443,11 +482,13 @@ check off for the run. The sign-in browser of a `form` login doesn't get these s
 | `ONLY=crawl,a11y` | only these parts: part names or tags, comma-separated; `flow-*` style prefixes work |
 | `SKIP=jev` | take parts out again (contract, security and interact still bring their side's crawl) |
 | `PARALLEL=4` | run up to 4 flows of a side at once (overrides `parallel`); a `serial: true` flow runs alone |
+| `BASELINE=base/findings.json` | a fail or warning that earlier run (main's, say) already had, as bad or worse, is known: an info row reading `known: in the baseline (now …)`, with what this run found that doesn't fail the run; a new one, or a warning that is now a fail, still fails. A run folder works too; a missing file means every finding counts. Matched by suite, side, screen and check. This run's `findings.json` can be the next baseline |
 | `LIST=1` | print the parts and their tags, mark what would run, and exit |
 | `CHANGED=1` | of the chosen parts, only those whose files changed since each last passed (needs git) |
 | `CHANGED=origin/main` | of the chosen parts, only those whose files changed since the branch point with that git ref: QA for a pull request (needs the ref fetched) |
 | `JEV=off` | skip `ux`, `usability` and `audit`'s Jev looks; they are also skipped when there is no `TYPESAFE_API_KEY` |
 | `JEV_BUDGET=0.5` | most USD to spend on Jev this run (overrides `jev.budget`) |
+| `JEV_MODEL=jev-latest` | the TypeSafe model for this run's Jev questions, but the box ones (overrides `jev.model`) |
 | `RESET=1` | run `app.reset` first |
 | `HEADED=1` | a visible browser instead of a headless one |
 | `SLOWMO=150` | wait that many milliseconds between browser actions |
@@ -458,6 +499,7 @@ check off for the run. The sign-in browser of a `form` login doesn't get these s
 | `LOGIN=1` | sign in again by hand on `manual` sides |
 | `DEVICES=desktop,tablet` | only these kinds of device this run (overrides `devices`): `desktop`, `tablet`, `mobile` or `all` |
 | `CONTRACT_UPDATE=1` | accept the current JSON response shapes as the contract baseline (new endpoints are added without it) |
+| `APPROVE=1` | save this run's screenshots, and Jev's answers about them, as the approved ones (see visual) |
 | `TAPCHECK_CONFIG=path` | another config file instead of `./tapcheck.yml` |
 
 Tags: each suite's name, each side's name, `jev` (ux, usability), `measured` (everything else), `code`, `flow`, and

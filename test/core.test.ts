@@ -7,11 +7,11 @@ import { check, expand, isLocal } from '../src/config.ts';
 import { off, totp } from '../src/auth.ts';
 import { UNSAFE } from '../src/suites/usability.ts';
 import { expected } from '../src/report.ts';
-import { guard, SessionExpired, site, type Hit, type Run } from '../src/browser.ts';
+import { guard, PartTimeout, SessionExpired, site, within, type Hit, type Run } from '../src/browser.ts';
 import * as contract from '../src/suites/contract.ts';
 import { endpoint, shape } from '../src/suites/contract.ts';
 import { leaksIn } from '../src/suites/security.ts';
-import { findings, record, write, type Finding } from '../src/report.ts';
+import { findings, knownFrom, record, write, type Finding } from '../src/report.ts';
 
 test('config: defaults for a bare public site', () => {
     const c = check({ baseUrl: 'http://localhost:8000/' });
@@ -76,6 +76,9 @@ test('config: errors name the field', () => {
     assert.equal(check({ baseUrl: 'http://x', parallel: 4 }).parallel, 4);
     assert.throws(() => check({ baseUrl: 'http://x', parallel: 0 }), /parallel must be a whole number from 1 to 32/);
     assert.throws(() => check({ baseUrl: 'http://x', parallel: 2.5 }), /parallel must be a whole number/);
+    assert.equal(check({ baseUrl: 'http://x' }).partTimeout, 1200);
+    assert.equal(check({ baseUrl: 'http://x', partTimeout: 90 }).partTimeout, 90);
+    assert.throws(() => check({ baseUrl: 'http://x', partTimeout: 0 }), /partTimeout must be a positive number of seconds/);
     assert.throws(() => check({ baseUrl: 'http://x', changes: { ux: 'src/**' } }), /changes\.ux must be a list of globs/);
     assert.throws(() => check({ baseUrl: 'http://x', changes: { '*': ['src/**', ''] } }), /changes\.\*\[1\] must be a non-empty string/);
     assert.deepEqual(check({ baseUrl: 'http://x', changes: { '*': ['src/**'], a11y: ['**/*.css'] } }).changes, { '*': ['src/**'], a11y: ['**/*.css'] });
@@ -266,4 +269,35 @@ test('security: cookie flags, a CSRF token cookie may be read by script', () => 
     assert.deepEqual(cookieProblems(c, true), ['not HttpOnly', 'SameSite=None', 'not Secure']);
     assert.deepEqual(cookieProblems({ ...c, name: 'XSRF-TOKEN', sameSite: 'Lax' }, false), []);
     assert.deepEqual(cookieProblems({ ...c, name: 'csrftoken', sameSite: 'Strict' }, true), ['not Secure']);
+});
+
+test('report: BASELINE makes the fails and warns an earlier run had known, and only new or worse ones fail', () => {
+    const dir = mkdtempSync(`${tmpdir()}/tapcheck-test-`);
+    const at = (where: string, status: Finding['status'], detail?: string): Finding => ({ suite: 'a11y', side: 'public', where, check: 'axe', status, detail });
+    writeFileSync(`${dir}/base.json`, JSON.stringify([at('Home', 'fail', '3 issues'), at('Cart', 'warn'), at('Plants', 'fail'), at('Fixed', 'warn'),
+        { ...at('Again', 'info', 'known: …'), was: 'fail' }, at('Gone', 'fail')]));
+    findings.length = 0;
+    [at('Home', 'fail', '4 issues'), at('Cart', 'fail'), at('Plants', 'warn'), at('Fixed', 'pass'), at('Again', 'fail'), at('New', 'warn')].forEach(record);
+    assert.equal(knownFrom(`${dir}/base.json`), `Baseline ${dir}/base.json: 3 known, 1 fixed since`);
+    assert.deepEqual(findings.map((f) => `${f.where} ${f.status}${f.was ? ` was ${f.was}` : ''}`),
+        ['Home info was fail', 'Cart fail', 'Plants info was warn', 'Fixed pass', 'Again info was fail', 'New warn']);
+    assert.equal(findings[0].detail, 'known: in the baseline (now fail: 4 issues)');
+    const { fails, bySuite } = write(dir, { base: 'http://localhost', started: Date.now() });
+    assert.equal(fails, 1); // Cart: a warn in the baseline, a fail now
+    assert.equal(bySuite[0].empty, false);
+    assert.ok(readFileSync(`${dir}/REPORT.md`, 'utf8').includes('\n3 known findings, already in the baseline, in report.html.\n'));
+    // This run's findings.json is the next baseline: a known finding stays known.
+    const next = JSON.parse(readFileSync(`${dir}/findings.json`, 'utf8'));
+    findings.length = 0;
+    record(at('Home', 'fail'));
+    knownFrom(dir);
+    assert.equal(findings[0].status, 'info');
+    assert.match(knownFrom(`${dir}/missing.json`)!, /^No baseline read from .*missing\.json \(ENOENT.*\): every finding counts$/);
+    assert.equal(next.length, 6);
+});
+
+test('within: work that finishes in time is returned; work that hangs gives a PartTimeout with the message', async () => {
+    assert.equal(await within(Promise.resolve(7), 1000, 'too slow'), 7);
+    await assert.rejects(within(new Promise(() => {}), 50, 'ran over partTimeout'), (e: Error) => e instanceof PartTimeout && e.message === 'ran over partTimeout');
+    await assert.rejects(within(Promise.reject(new Error('own')), 1000, 'too slow'), /own/); // the work's own error, not the limit's
 });

@@ -6,11 +6,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Locator, type Page } from 'playwright';
 import type { Config, Screen, Side } from './config.ts';
+import { compare, inUse } from './approved.ts';
 import { expected, type Finding } from './report.ts';
 
 export type Viewport = Config['viewports'][number];
 export type Hit = { url: string; method: string; type: string; status: number; contentType: string; ms: number; bytes: number; page: string; json?: 'ok' | 'invalid'; body?: string; keys?: string[] }; // keys: a JSON body's top-level keys, from the whole body (body is its first 400 characters)
-export type Visited = { path: string; status: number; finalPath: string; ms: number; errors: string[]; links: string[] };
+export type Visited = { path: string; status: number; finalPath: string; ms: number; errors: string[]; links: string[];
+    title?: string; heading?: string; depth?: number; via?: string }; // depth: links followed from a start page; via: the page whose link led here
 /** One side's run: its config, where its evidence goes, its saved session, and what its crawl found (contract and security read it). */
 export type Run = {
     cfg: Config; side: Side; dir: string; auth?: string;
@@ -105,6 +107,36 @@ export const site = (u: string) => {
     const n = parts.length > 2 && parts.at(-1)!.length === 2 && /^(co|com|org|net|ac|gov|edu)$/.test(parts.at(-2)!) ? 3 : 2;
     return parts.slice(-n).join('.');
 };
+/**
+ * Core Web Vitals, as the browser reports them, for page.addInitScript: window.__tapcheckVitals keeps the page's LCP
+ * (ms), CLS (its worst session window: shifts less than 1 s apart, 5 s at most) and the slowest interaction (ms, for
+ * INP) so far. Measured in tapcheck's browser, not your users': lab numbers.
+ */
+// ponytail: INP as the slowest interaction, which it is below 50 interactions; the web-vitals package if that falls short.
+export const VITALS = () => {
+    const v = { lcp: 0, cls: 0, inp: 0 };
+    (window as any).__tapcheckVitals = v;
+    let win = 0, first = 0, last = 0;
+    const on = (type: string, fn: (e: any) => void, more = {}) => {
+        try { new PerformanceObserver((l) => l.getEntries().forEach(fn)).observe({ type, buffered: true, ...more }); } catch { /* not supported */ }
+    };
+    on('largest-contentful-paint', (e) => { v.lcp = e.startTime; });
+    on('layout-shift', (e) => {
+        if (e.hadRecentInput) return;
+        win = win && e.startTime - last < 1000 && e.startTime - first < 5000 ? win + e.value : (first = e.startTime, e.value);
+        last = e.startTime;
+        v.cls = Math.max(v.cls, win);
+    });
+    on('event', (e) => { if (e.interactionId) v.inp = Math.max(v.inp, e.duration); }, { durationThreshold: 16 });
+};
+/** A vital against its good and poor thresholds (web.dev's): pass when good, else a warning saying how far off. */
+export function vital(name: 'LCP' | 'CLS' | 'INP', value: number) {
+    const [good, poor] = { LCP: [2500, 4000], CLS: [0.1, 0.25], INP: [200, 500] }[name];
+    const show = (x: number) => (name === 'CLS' ? x.toFixed(2) : `${Math.round(x)} ms`);
+    return { check: `${name} under ${show(good)}`, status: value <= good ? 'pass' as const : 'warn' as const,
+        detail: `${show(value)}${value > poor ? ` (poor: above ${show(poor)})` : value > good ? ' (needs improvement)' : ''}` };
+}
+
 /** Text made safe to write into HTML, between tags or in a quoted attribute. */
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48) || 'unlabelled';
@@ -214,6 +246,19 @@ export async function settle(page: Page) {
 }
 
 export class SessionExpired extends Error {}
+/** The page's script stopped answering: the part can't go on in it (so it stops, as on an ended session), but the
+ * session may be fine, so the side's other parts still run. */
+export class PageFrozen extends SessionExpired {}
+/** A part that ran over `partTimeout`: most likely the app's page stopped responding inside a call that has no limit. */
+export class PartTimeout extends Error {}
+/** `work`, or a PartTimeout after `ms`; the work isn't stopped, only no longer waited for. */
+export function within<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const out = new Promise<never>((_, no) => { timer = setTimeout(() => no(new PartTimeout(message)), ms); });
+    return Promise.race([work, out]).finally(() => clearTimeout(timer));
+}
+// Only silence counts: an evaluate that fails (the page navigating, its context replaced) came from a page that is alive.
+const answers = (page: Page, ms: number) => Promise.race([page.evaluate(() => true).catch(() => true), new Promise<boolean>((done) => setTimeout(() => done(false), ms))]);
 // LOGIN=1 only does something on a manual side; form and command sides sign in afresh on every run.
 const again = (r: Run) => ('manual' in r.side.login ? 'run again with LOGIN=1' : 'it ended during the run, or this user may not open that page');
 /** Being sent to a sign-in page on a side that signs in means the session is gone: stop rather than audit the login page. */
@@ -231,6 +276,7 @@ export async function signedIn(r: Run, page: Page, requested: string) {
     try {
         guard(r, requested, page.url());
         if (r.side.signedIn && !(await page.locator(r.side.signedIn).first().waitFor({ state: 'attached', timeout: 5000 }).then(() => true, () => false))) {
+            if (!(await answers(page, 5000))) throw new PageFrozen(`${requested} stopped responding: its script was still busy after 10 s, so the app hung (not a sign-out); this part stops, the side's others go on.`);
             throw new SessionExpired(`${requested} has no ${r.side.signedIn} on it: the ${r.side.name} session has expired (${again(r)}).`);
         }
     } catch (e) {
@@ -405,7 +451,11 @@ export const itemStarts = (page: Page) => page.evaluate(() => {
 /** layout() at the moment each slice was taken, by its file: Jev's boxes on a slice are read against it. */
 export const shotLayout = new Map<string, Awaited<ReturnType<typeof layout>>>();
 
-export async function slices(r: Run, page: Page, key: string, height: number, vh: number, max = 3) {
+/**
+ * The screen as up to `max` screenshots, top to bottom (the page, or its main scrolling panel). With approved
+ * screenshots in use and `as` given, they are also compared with the approved ones (see approved.ts).
+ */
+export async function slices(r: Run, page: Page, key: string, height: number, vh: number, max = 3, as?: { suite: string; where: string }) {
     mkdirSync(`${r.dir}/shots`, { recursive: true });
     const panel = height >= vh * 1.25 ? null : await page.evaluate(() => {
         let best: Element | null = null, area = 0;
@@ -421,13 +471,23 @@ export async function slices(r: Run, page: Page, key: string, height: number, vh
     const total = panel?.total ?? height, step = panel?.step ?? vh;
     const n = Math.min(max, Math.max(1, Math.ceil(total / step)));
     const out: string[] = [];
-    for (let i = 0; i < n; i++) {
+    const go = async (i: number) => {
         await page.evaluate((y) => { const el = document.querySelector('[data-tapcheck-slices]'); if (el) el.scrollTop = y; else scrollTo(0, y); }, i * step);
         await page.waitForTimeout(250);
+    };
+    for (let i = 0; i < n; i++) {
+        await go(i);
         const file = `${r.dir}/shots/${key}-${i + 1}.png`;
         await page.screenshot({ path: file });
         shotLayout.set(file, await layout(page));
         out.push(file);
+    }
+    if (as && inUse(r.cfg)) {
+        const rec = (f: Omit<Finding, 'suite' | 'side' | 'where' | 'check'>) => r.record({ suite: as.suite, where: as.where, check: 'looks as approved', ...f });
+        await compare(r.cfg, page, rec, r.side.name, key, out, async (i) => {
+            await go(i);
+            return page.screenshot({ mask: r.cfg.visual.mask.map((m) => page.locator(m)), maskColor: '#808080', animations: 'disabled' });
+        });
     }
     await page.evaluate((at) => {
         const el = document.querySelector('[data-tapcheck-slices]');

@@ -4,10 +4,12 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
-import { closeBrowser, context, open, type Run } from '../src/browser.ts';
+import { closeBrowser, context, open, type Run, type Visited } from '../src/browser.ts';
 import { check } from '../src/config.ts';
 import type { Finding } from '../src/report.ts';
 import * as crawl from '../src/suites/crawl.ts';
+import { taskIdeas } from '../src/suites/crawl.ts';
+import * as interact from '../src/suites/interact.ts';
 
 test('crawl: the route list seeds the queue and gives route coverage', async () => {
     const tmp = mkdtempSync(`${tmpdir()}/tapcheck-crawl-`);
@@ -38,6 +40,19 @@ test('crawl: the route list seeds the queue and gives route coverage', async () 
     assert.deepEqual(found.find((f) => f.check === 'route coverage'), { suite: 'crawl', where: 'routes', check: 'route coverage', status: 'info',
         detail: `3/6 GET routes reached; unreached in ${tmp}/missed-routes.json` });
     assert.deepEqual(JSON.parse(readFileSync(`${tmp}/missed-routes.json`, 'utf8')), ['/admin', '/plants/{id}/care', '/account']);
+    // A route-list page (/about) has no click path, so the one idea is the page a link reached.
+    assert.deepEqual(JSON.parse(readFileSync(`${tmp}/task-ideas.json`, 'utf8')), [{ kind: '/plants/:id', page: '/plants/7', title: 't', heading: 't', from: '/', path: ['/', '/plants/7'], optimal: 1 }]);
+});
+
+test('task ideas: one page of each kind, deepest first, with the clicks from its start', () => {
+    const p = (path: string, depth: number, via?: string, more: Partial<Visited> = {}): Visited => ({ path, status: 200, finalPath: path, ms: 1, errors: [], links: [], depth, via, title: path, ...more });
+    const pages = [p('/', 0), p('/orders', 1, '/'), p('/help', 1, '/'), p('/settings', 1, '/', { finalPath: '/login' }), p('/gone', 1, '/', { status: 404 }),
+        p('/orders/12', 2, '/orders'), p('/orders/13', 2, '/orders'), p('/orders/12/items/5f3a9c0e1b2d4a6f', 3, '/orders/12')];
+    const ideas = taskIdeas(pages, [{ name: 'x', from: '/help', goal: 'g', done: 'd', notDone: 'n', optimal: 1 }], /^\/login/);
+    // Deepest first; /orders/13 is the same kind as /orders/12; /help is a task's start; /settings ends on sign-in; /gone failed.
+    assert.deepEqual(ideas.map((i) => [i.kind, i.path.join(' > '), i.optimal]), [
+        ['/orders/:id/items/:id', '/ > /orders > /orders/12 > /orders/12/items/5f3a9c0e1b2d4a6f', 3], ['/orders/:id', '/ > /orders > /orders/12', 2], ['/orders', '/ > /orders', 1]]);
+    assert.equal(taskIdeas(pages, [], /^\/login/, 2).length, 2);
 });
 
 test('open: a page load that fails once is tried again', async () => {
@@ -103,5 +118,34 @@ test('crawl: the load time leaves out the wait for a quiet network, and a screen
         assert.deepEqual(found.filter((f) => /^loads under/.test(f.check)).map((f) => f.status), ['pass', 'pass', 'pass', 'pass']);
         assert.deepEqual(found.filter((f) => f.check === 'screens are distinct').map((f) => [f.where, f.status, f.detail!.split(':')[0]]),
             [['/old', 'warn', '"Old" renders the same as "Home" (/)'], ['/same', 'warn', '"Same" renders the same as "Home" (/)']]);
+    } finally { await closeBrowser(); server.close(); }
+});
+
+test('vitals: LCP and CLS for each crawled page, INP from the clicks interact makes', async () => {
+    const tmp = mkdtempSync(`${tmpdir()}/tapcheck-vitals-`);
+    // /slow paints its main text late, from a slow request, which pushes the page down; its button answers after a 300 ms busy loop;
+    // / is quick and still.
+    const slow = `<!doctype html><html lang="en"><title>Slow</title><body><p id="top">Plants</p><button onclick="const t = Date.now(); while (Date.now() - t < 300); this.textContent = 'Done'">Water</button>
+        <script>fetch('/data').then((x) => x.text()).then((h) => { document.body.insertAdjacentHTML('afterbegin', h); });</script></body></html>`;
+    const quick = '<!doctype html><html lang="en"><title>Quick</title><body><h1>Plants</h1><a href="/slow">Slow</a><button onclick="this.textContent = \'Done\'">Water</button></body></html>';
+    const server = createServer((req, res) => {
+        if (req.url === '/data') return void setTimeout(() => res.end('<h1 style="font-size:64px;margin:0">A heading painted late and big</h1><div style="height:400px"></div>'), 2700);
+        res.writeHead(200, { 'content-type': 'text/html' }).end(req.url === '/slow' ? slow : quick);
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    try {
+        const cfg = check({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, viewports: [{ name: 'desktop', width: 800, height: 600 }],
+            screens: [{ name: 'Home', path: '/' }, { name: 'Slow', path: '/slow' }] }, tmp);
+        const found: Omit<Finding, 'side'>[] = [];
+        const r: Run = { cfg, side: cfg.sides[0], dir: tmp, record: (f) => { found.push(f); }, crawl: { pages: [], hits: [], done: false } };
+        await crawl.run(r);
+        await interact.run(r);
+        const at = (where: string, re: RegExp) => found.filter((f) => f.where === where && re.test(f.check)).map((f) => `${f.check}: ${f.status} ${f.detail}`);
+        assert.deepEqual(at('/', /^(LCP|CLS|INP) /).map((x) => x.replace(/: pass \d+ ms/, ': pass N ms')),
+            ['LCP under 2500 ms: pass N ms', 'CLS under 0.10: pass 0.00', 'INP under 200 ms: pass N ms, the slowest of 2 click(s)']);
+        const [lcp, cls, inp] = [/^LCP/, /^CLS/, /^INP/].map((re) => at('/slow', re)[0]);
+        assert.match(lcp, /^LCP under 2500 ms: warn (2[7-9]|3\d)\d\d ms \(needs improvement\)$/);
+        assert.match(cls, /^CLS under 0\.10: warn 0\.\d\d/);
+        assert.match(inp, /^INP under 200 ms: warn (3|4)\d\d ms \(needs improvement\), the slowest of 1 click\(s\)$/);
     } finally { await closeBrowser(); server.close(); }
 });

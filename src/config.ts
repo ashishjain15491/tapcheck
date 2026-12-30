@@ -21,7 +21,7 @@ export const SUITES = ['crawl', 'contract', 'security', 'a11y', 'interact', 'aud
  * (a11y-customer, flow-checkout) is a key too; the CLI checks those once the flows are loaded. */
 export const CHANGE_KEYS: string[] = [...SUITES, 'code', 'flow'];
 /** A command from the project's own toolchain: exit 0 passes; `warn` makes a non-zero exit a warning. `timeout` in seconds. */
-export type Gate = { name: string; run: string; timeout: number; warn: boolean };
+export type Gate = { name: string; run: string; timeout: number; warn: boolean; rerun: boolean };
 /** One canned answer of the stub server (src/stub.ts). `path` is a glob, or a regular expression when it starts with ^. */
 export type StubRule = { host?: string; method?: string; path?: string; status: number; json?: unknown; body?: string; file?: string; headers: Record<string, string>; delayMs: number };
 /** One answer of the stub's DNS server. An MX value is "<priority> <host>" or just the host (priority 10). */
@@ -42,6 +42,7 @@ export type Config = {
     // interact: `max` crawled screens are clicked through; `submit` also sends valid input in dialog forms, which changes data.
     interact: { max: number; submit: boolean };
     audit: { max: number; skip?: RegExp }; // max: crawled pages audited on top of the screens (0: screens only); skip: paths left out
+    visual: { mask: string[]; threshold: number }; // approved screenshots: elements covered in the comparison, and the share of pixels that may differ
     // The design tokens the audit holds computed styles to; a list left out isn't checked. Colours are hex, radii and spacing px.
     design?: { colors?: string[]; fonts?: string[]; radii?: number[]; spacing?: number[] };
     security: { csrf?: Csrf; allowedHosts: string[]; publicWrites?: RegExp }; // publicWrites: routes that write without sign-in on purpose
@@ -52,7 +53,7 @@ export type Config = {
     context?: string; // what kind of product it is and the conventions its users expect; sent to Jev with every question
     // Findings that are right for this product: a fail or warn whose "<suite>: <check> @ <where>" matches is recorded as info, with why.
     expect: { match: RegExp; why: string }[];
-    jev: { budget: number; headers: Record<string, string> }; // budget in USD per run; headers are sent with every Jev request
+    jev: { budget: number; headers: Record<string, string>; model?: string }; // budget in USD per run; headers are sent with every Jev request; model answers every question but box ones
     i18n: { keys?: string }; // a shell command printing one translation key per line
     // CHANGED=1: which files each suite depends on, as globs on paths from the git root ("*" is every suite). A suite
     // with no globs reruns on any change. Globs are Node's path.matchesGlob: * and ** don't match names starting with a dot.
@@ -64,6 +65,7 @@ export type Config = {
     coverage: { file: string; reasons: { match: RegExp; why: string }[] };
     flows: string[]; // globs of flow files (src/flow.ts)
     parallel: number; // how many flows of a side run at once (PARALLEL overrides it); 1 runs them one by one
+    partTimeout: number; // seconds a suite may run before it stops as a failure (a hung page can't stall the run)
     mail: { mailpit?: string }; // Mailpit's web address, for t.mail in flows
     browser: { args: string[] }; // extra command-line switches for the run's Chromium
     marks: boolean; // marked screenshots (MARK=1 or MARK=0 overrides it): the banner, boxes and notes drawn on a fail's or warning's evidence
@@ -167,14 +169,26 @@ function tasks(v: unknown, field: string): Task[] {
 
 function gates(v: unknown): Gate[] {
     if (v === undefined) return [];
-    if (!Array.isArray(v)) fail('gates', 'must be a list of {name, run, timeout?, warn?}');
+    if (!Array.isArray(v)) fail('gates', 'must be a list of {name, run, timeout?, warn?, rerun?}');
     return v.map((g, i) => {
         const at = `gates[${i}]`;
-        if (!g || typeof g !== 'object') fail(at, 'must be {name, run, timeout?, warn?}');
+        if (!g || typeof g !== 'object') fail(at, 'must be {name, run, timeout?, warn?, rerun?}');
         const timeout = g.timeout ?? 600;
         if (typeof timeout !== 'number' || timeout <= 0) fail(`${at}.timeout`, 'must be a positive number of seconds');
-        return { name: str(g.name, `${at}.name`)!, run: str(g.run, `${at}.run`)!, timeout, warn: g.warn === true };
+        if (g.rerun !== undefined && typeof g.rerun !== 'boolean') fail(`${at}.rerun`, 'must be true or false');
+        return { name: str(g.name, `${at}.name`)!, run: str(g.run, `${at}.run`)!, timeout, warn: g.warn === true, rerun: g.rerun !== false };
     });
+}
+
+function visual(v: any): Config['visual'] {
+    if (v === undefined) return { mask: [], threshold: 0.001 };
+    if (!v || typeof v !== 'object' || Array.isArray(v)) fail('visual', 'must be {mask?, threshold?}');
+    const mask = v.mask ?? [];
+    if (!Array.isArray(mask)) fail('visual.mask', 'must be a list of CSS selectors');
+    mask.forEach((m: unknown, i: number) => str(m, `visual.mask[${i}]`));
+    const threshold = v.threshold ?? 0.001;
+    if (typeof threshold !== 'number' || threshold < 0 || threshold >= 1) fail('visual.threshold', 'must be a share of the pixels, from 0 up to (not including) 1');
+    return { mask, threshold };
 }
 
 function stub(v: any, root: string): Config['stub'] {
@@ -324,12 +338,14 @@ export function check(raw: any, root = process.cwd()): Config {
     }
 
     const j = raw.jev ?? {};
-    if (typeof j !== 'object' || Array.isArray(j)) fail('jev', 'must be {budget?, headers?}');
+    if (typeof j !== 'object' || Array.isArray(j)) fail('jev', 'must be {budget?, headers?, model?}');
     const budget = process.env.JEV_BUDGET !== undefined ? Number(process.env.JEV_BUDGET) : j.budget ?? 1;
     if (typeof budget !== 'number' || !(budget > 0)) fail(process.env.JEV_BUDGET !== undefined ? 'JEV_BUDGET (environment)' : 'jev.budget', 'must be a number of US dollars above 0');
     const headers = j.headers ?? {};
     if (typeof headers !== 'object' || Array.isArray(headers)) fail('jev.headers', 'must map header names to values');
     for (const [k, x] of Object.entries(headers)) str(x, `jev.headers.${k}`);
+    const model = process.env.JEV_MODEL !== undefined ? process.env.JEV_MODEL : j.model;
+    if (model !== undefined && (typeof model !== 'string' || !model.trim())) fail(process.env.JEV_MODEL !== undefined ? 'JEV_MODEL (environment)' : 'jev.model', 'must be the name of a TypeSafe model, such as jev-latest');
     if (raw.i18n !== undefined && (!raw.i18n || typeof raw.i18n !== 'object')) fail('i18n', 'must be {keys: <command printing one translation key per line>}');
 
     const changes = raw.changes ?? {};
@@ -344,6 +360,8 @@ export function check(raw: any, root = process.cwd()): Config {
 
     const parallel = process.env.PARALLEL !== undefined && process.env.PARALLEL !== '' ? Number(process.env.PARALLEL) : raw.parallel ?? 1;
     if (!Number.isInteger(parallel) || parallel < 1 || parallel > 32) fail(process.env.PARALLEL ? 'PARALLEL (environment)' : 'parallel', 'must be a whole number from 1 to 32');
+    const partTimeout = raw.partTimeout ?? 1200;
+    if (typeof partTimeout !== 'number' || partTimeout <= 0) fail('partTimeout', 'must be a positive number of seconds');
     const flows = raw.flows === undefined ? [] : Array.isArray(raw.flows) ? raw.flows : [raw.flows];
     flows.forEach((g: unknown, i: number) => str(g, Array.isArray(raw.flows) ? `flows[${i}]` : 'flows'));
     if (raw.mail !== undefined && (!raw.mail || typeof raw.mail !== 'object')) fail('mail', 'must be {mailpit: <the address of Mailpit\'s web page>}');
@@ -355,11 +373,11 @@ export function check(raw: any, root = process.cwd()): Config {
     if (raw.marks !== undefined && typeof raw.marks !== 'boolean') fail('marks', 'must be true or false');
     const marks = ['0', '1'].includes(process.env.MARK ?? '') ? process.env.MARK === '1' : raw.marks === true;
 
-    return { root, baseUrl, app, sides, changes, marks, browser: { args }, gates: gates(raw.gates), routes: str(raw.routes, 'routes', true), stub: stub(raw.stub, root), coverage: coverage(raw.coverage), flows, parallel,
-        mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers },
+    return { root, baseUrl, app, sides, changes, marks, browser: { args }, gates: gates(raw.gates), routes: str(raw.routes, 'routes', true), stub: stub(raw.stub, root), coverage: coverage(raw.coverage), flows, parallel, partTimeout,
+        mail: { mailpit: raw.mail?.mailpit === undefined ? undefined : url(raw.mail.mailpit, 'mail.mailpit') }, audience: str(raw.audience ?? 'a first-time visitor', 'audience')!, context: str(raw.context, 'context', true), expect: expect(raw.expect), jev: { budget, headers, ...(model ? { model: model.trim() } : {}) },
         i18n: { keys: str(raw.i18n?.keys, 'i18n.keys', true) }, loginPaths: regex(raw.loginPaths, 'loginPaths', '/(login|sign-?in|two-factor|2fa)(/|$)'),
         crawl: { max, skip: regex(c.skip, 'crawl.skip', DEFAULT_SKIP) }, interact: { max: interactMax, submit: it.submit === true },
-        audit: { max: auditMax, skip: au.skip === undefined ? undefined : regex(au.skip, 'audit.skip', '') }, design: design(raw.design), security: { csrf, allowedHosts, publicWrites: s.publicWrites === undefined ? undefined : regex(s.publicWrites, 'security.publicWrites', '') }, viewports, devices, out: str(raw.out ?? '.tapcheck', 'out')! };
+        visual: visual(raw.visual), audit: { max: auditMax, skip: au.skip === undefined ? undefined : regex(au.skip, 'audit.skip', '') }, design: design(raw.design), security: { csrf, allowedHosts, publicWrites: s.publicWrites === undefined ? undefined : regex(s.publicWrites, 'security.publicWrites', '') }, viewports, devices, out: str(raw.out ?? '.tapcheck', 'out')! };
 }
 
 export function load(file = 'tapcheck.yml'): Config {

@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { after, test } from 'node:test';
 import { closeBrowser, type Run } from '../src/browser.ts';
 import { check } from '../src/config.ts';
-import { setup } from '../src/jev.ts';
+import { payloads, setup } from '../src/jev.ts';
+import * as approved from '../src/approved.ts';
 import type { Finding } from '../src/report.ts';
 import * as audit from '../src/suites/audit.ts';
 
@@ -209,4 +210,46 @@ test('audit devices: an app not built for desktop or tablet gets its full pass o
     assert.equal(views[0], 'mobile');
     assert.ok(!views.includes('tablet') && !views.includes('desktop'), views.join(', '));
     assert.ok(found.some((f) => f.where === 'Home · mobile' && f.check === 'focus ring on every Tab stop'));
+});
+
+test('approved screenshots: APPROVE=1 saves them with Jev answers; a match (live price masked) reuses the answers, a change warns with a diff', async () => {
+    const tmp = mkdtempSync(`${tmpdir()}/tapcheck-approved-`);
+    let heading = 'Plants';
+    const server = createServer((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><html lang="en"><title>Shop</title><body style="font:16px sans-serif">
+        <h1>${heading}</h1><p class="price">€ ${(Math.random() * 100).toFixed(2)}</p><button>Add to cart</button></body></html>`));
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    after(async () => { await closeBrowser(); server.close(); delete process.env.APPROVE; });
+    delete process.env.JEV;
+    const cfg = check({ baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, viewports: [{ name: 'desktop', width: 800, height: 600 }],
+        screens: [{ name: 'Home', path: '/' }], visual: { mask: ['.price'] } }, tmp);
+    let calls = 0;
+    const run = async () => {
+        setup({ budget: 1, headers: {}, approvals: cfg }, { systemOne: async ({ questions }) => {
+            calls++;
+            return { answers: Object.fromEntries(Object.keys(questions).map((k) => [k, { noul: k === 'loaded' ? 0.9 : 0.1 }])), usage: { input_tokens: 100 } };
+        } });
+        const found: Omit<Finding, 'side'>[] = [];
+        await audit.run({ cfg, side: cfg.sides[0], dir: mkdtempSync(`${tmp}/run-`), record: (f) => { found.push(f); }, crawl: { pages: [], hits: [], done: false } });
+        approved.save(cfg);
+        return found.find((f) => f.check === 'looks as approved')!;
+    };
+
+    process.env.APPROVE = '1';
+    assert.match((await run()).detail!, /^approved: 1 screenshot\(s\) saved to .*tapcheck-approved\/\w+\/public$/);
+    assert.ok(existsSync(`${approved.folder(cfg)}/public/audit-home-1.png`) && existsSync(`${approved.folder(cfg)}/jev.json`));
+    const asked = calls;
+    assert.ok(asked > 0);
+
+    delete process.env.APPROVE;
+    const same = await run();
+    assert.deepEqual([same.status, same.detail], ['pass', 'matches the approved screenshots']); // the price changed, under the mask
+    assert.equal(calls, asked * 2 - 1, "the screen's look came from the approved answers; the rest was asked again");
+    assert.ok(payloads.some((p: any) => p.approved), 'the payload log says which answers were approved ones');
+
+    heading = 'Plants and pots, for every room';
+    const changed = await run();
+    assert.equal(changed.status, 'warn');
+    assert.match(changed.detail!, /^changed since approved: \d+\.\d% of pixels\. In the image: approved, now, and what changed in red/);
+    assert.ok(existsSync(changed.evidence![0]) && changed.evidence![0].endsWith('audit-home-1-changed.png'));
+    assert.equal(calls, asked * 3 - 1, 'a changed screen is asked about again');
 });

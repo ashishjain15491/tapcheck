@@ -21,9 +21,15 @@
  *                                   request's own changes, with no state from earlier runs
  *   PARALLEL=4 tapcheck             run up to 4 flows of a side at once (default `parallel` in tapcheck.yml, or 1); a flow
  *                                   with `serial: true` runs alone; the suites still run one by one
+ *   BASELINE=base/findings.json tapcheck   a fail or warn that earlier run (main's, say) already had is known: an info
+ *                                   row that doesn't fail this run. A run folder works too
+ *   APPROVE=1 tapcheck              save the screens' screenshots, and Jev's answers about them, as the approved ones
+ *                                   (tapcheck-approved/<platform>/); later runs compare with them and reuse the answers
  *   LIST=1 tapcheck                 print the parts and their tags, mark what would run, and exit
  *   JEV=off tapcheck                skip the suites Jev judges (ux, usability) and audit's Jev looks; also skipped when there is no key
  *   JEV_BUDGET=0.5 tapcheck         the most to spend on Jev this run, in USD (default jev.budget, or 1)
+ *   JEV_MODEL=jev-latest tapcheck   the TypeSafe model for every Jev question but the box ones (default jev.model, else
+ *                                   TypeSafe's own default)
  *   RESET=1 tapcheck                run app.reset first (refused unless the app is local or allowRemoteReset is set); with
  *                                   app.resetWhen it also runs by itself when a matching file changed since the last reset
  *   HEADED=1 tapcheck               a visible browser instead of a headless one; SLOWMO=150 waits that many ms between its
@@ -56,12 +62,13 @@ import { dirname, resolve } from 'node:path';
 import { CHANGE_KEYS, isLocal, load, SUITES, type Config } from './config.ts';
 import { build, changedParts, findingSuite, list, mark, pool, resetDue, select, snapshot, withNeeds, type Part, type State } from './parts.ts';
 import { signIn } from './auth.ts';
-import { banners, closeBrowser, countdown, launch, recordings, SessionExpired, startDelay, type Run } from './browser.ts';
+import { banners, closeBrowser, countdown, launch, PageFrozen, PartTimeout, recordings, SessionExpired, startDelay, within, type Run } from './browser.ts';
 import { coverage, hits } from './coverage.ts';
 import { routes } from './routes.ts';
 import * as jev from './jev.ts';
+import * as approved from './approved.ts';
 import { loadFlows, runFlow } from './flow.ts';
-import { expected, findings, record, write } from './report.ts';
+import { expected, findings, knownFrom, record, write, type Finding } from './report.ts';
 import { start as startStub } from './stub.ts';
 import * as code from './suites/code.ts';
 import * as crawl from './suites/crawl.ts';
@@ -148,7 +155,7 @@ if (!chosen.length) {
 }
 console.log(`Running: ${chosen.map((p) => p.name).join(', ')}${cfg.devices.length < 3 ? ` (devices: ${cfg.devices.join(', ')})` : ''}`);
 
-jev.setup({ ...cfg.jev, context: cfg.context });
+jev.setup({ ...cfg.jev, context: cfg.context, approvals: cfg });
 // Why the Jev parts are skipped, or '' when they run. Once the budget is reached it says so, and the rest are skipped too.
 let jevOff = jev.whyOff();
 const jevParts = chosen.filter((p) => p.tags.includes('jev'));
@@ -168,7 +175,9 @@ async function runPart(p: Part, rec: Run['record'], fn: () => Promise<void>, tog
     process.stdout.write(`  ${label(p)}…${flow ? '\n' : ' '}`);
     ran.push(p);
     try {
-        await fn();
+        // Each suite gets a limit (the code part has its gates' timeouts, a flow its own), so an app page that hangs inside
+        // a call with no limit of its own (page.evaluate) stops that suite instead of the whole run.
+        await (p.side && !flow ? within(fn(), cfg.partTimeout * 1000, `ran over partTimeout (${cfg.partTimeout} s): most likely the app's page stopped responding; the side's other parts go on`) : fn());
         console.log(`${end}done in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     } catch (e) {
         const msg = (e as Error).message;
@@ -238,12 +247,23 @@ try {
         const one = async (p: Part, rp: Run, together = false) => {
             if (jevOff && p.tags.includes('jev')) { console.log(`  ${p.suite}… skipped (${jevOff})`); skipped[p.name] = jevOff; return; }
             const flow = flows.find((f) => f.part === p.name);
-            const from = findings.length;
-            const e = await runPart(p, rp.record, () => (flow ? runFlow(flow, rp, stub?.url) : RUN[p.suite as keyof typeof RUN](rp)), together);
+            const from = findings.length, mine = (f: Finding) => f.suite === findingSuite(p) && f.side === p.side;
+            let e = await runPart(p, rp.record, () => (flow ? runFlow(flow, rp, stub?.url) : RUN[p.suite as keyof typeof RUN](rp)), together);
+            // A failed flow runs once more, its screenshots under rerun/ so the first run's stay: passing then makes the
+            // first run's failures flaky warnings; failing again, the second run's findings stand.
+            const failed = (at: number) => findings.slice(at).some((f) => mine(f) && f.status === 'fail');
+            if (flow?.rerun && failed(from) && !(e instanceof SessionExpired) && !(e instanceof PartTimeout) && !(e instanceof jev.BudgetReached)) {
+                const first = findings.filter((f, i) => i >= from && mine(f));
+                for (let i = findings.length - 1; i >= from; i--) if (mine(findings[i])) findings.splice(i, 1);
+                const again = findings.length;
+                console.log(`  ${together ? `[${p.name}] ` : ''}failed: running it once more`);
+                e = await runPart(p, rp.record, () => runFlow(flow, { ...rp, dir: `${rp.dir}/rerun` }, stub?.url), together);
+                if (!failed(again)) for (const f of first.filter((x) => x.status === 'fail')) rp.record({ ...f, status: 'warn', detail: `flaky: failed, then passed when run again (${f.detail ?? 'no detail'})` });
+            }
             // MARK=1: what this part found with a plain screenshot (Jev's judgments, a failed step) gets the banner on it.
-            if (cfg.marks) await banners(rp, findings.slice(from).filter((f) => f.suite === findingSuite(p) && f.side === p.side)).catch(() => {});
+            if (cfg.marks) await banners(rp, findings.slice(from).filter(mine)).catch(() => {});
             if (e instanceof jev.BudgetReached) jevOff = 'Jev budget reached';
-            if (e instanceof SessionExpired) expired = true;
+            if (e instanceof SessionExpired && !(e instanceof PageFrozen)) expired = true; // a frozen page ends only its own part
         };
         // The suites one by one, then the flows: `parallel` at a time (a serial flow alone), each with its own copy of the run.
         const together = cfg.parallel > 1 ? parts.filter((p) => p.suite === 'flow') : [];
@@ -266,8 +286,9 @@ try {
     await stub?.stop();
     const u = jev.usage();
     const asked = jevAsked || u.calls + u.cached > 0; // audit asks Jev too, and isn't a Jev part
-    const note = asked ? `Jev: ${u.calls} calls (avg ${u.avgMs} ms, ${u.cached} from cache), ${u.tokens} input tokens, $${u.usd} of the $${u.budget} budget` : undefined;
+    const note = asked ? `Jev${u.models.length ? ` (${u.models.join(', ')})` : ''}: ${u.calls} calls (avg ${u.avgMs} ms, ${u.cached} from cache), ${u.tokens} input tokens, $${u.usd} of the $${u.budget} budget` : undefined;
     if (asked) jev.savePayloads(dir);
+    approved.save(cfg);
     // Every part that didn't run gets a finding of its own, so the report (not just this terminal) says which and why.
     // Skipped Jev parts are neither passed nor failed (info); a part that couldn't run counts as failed.
     for (const p of chosen) {
@@ -278,10 +299,12 @@ try {
         record({ ...itemOf(p), suite: findingSuite(p), side: p.side, where: p.name, check: 'part ran', status: skip ? 'info' : 'fail',
             detail: `${skip ? `skipped (${skip})` : `not run (${notRun[p.name] ?? 'the run stopped before it'})`}.${hint}` });
     }
-    const { bySuite, fails } = write(dir, { base: cfg.baseUrl, started, note, recordings });
+    const known = knownFrom(process.env.BASELINE);
+    const { bySuite, fails } = write(dir, { base: cfg.baseUrl, started, note: [note, known].filter(Boolean).join(' · ') || undefined, recordings });
     console.log('');
     console.table(bySuite.map((b) => ({ suite: b.s, failing: b.fail, warnings: b.warn, passing: b.pass })));
     if (note) console.log(note);
+    if (known) console.log(known);
     const passed = mark(state, ran, findings, snapshot());
     for (const p of chosen) {
         if (p.name in skipped) { console.log(`  – ${p.name} (skipped: ${skipped[p.name]})`); continue; }
